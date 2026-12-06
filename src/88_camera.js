@@ -62,7 +62,7 @@ const Cam = {
       // 속도감: 애프터버너·빠른 속도에서 시야각을 넓힌다
       fovT += fs.abK * C.fovAB + C.fovSpeed * Core.clamp((fs.mach - 0.4) / 0.6, 0, 1.2);
       // 흔들림
-      const amp = fs.abK * C.shakeAB + Core.clamp((fs.gShow - 5) / 4, 0, 1) * C.shakeG + (fs.stallWarn ? C.shakeStall : 0);
+      const amp = fs.abK * C.shakeAB + Core.clamp((fs.gShow - 5) / 4, 0, 1) * C.shakeG + (fs.stallWarn ? C.shakeStall : 0) + (Wep.firing ? C.shakeGun : 0);
       if (amp > 0) {
         const t = Main.simTime;
         cam.rotateX(amp * (Math.sin(t * 37.1) + 0.6 * Math.sin(t * 61.7 + 1.3)));

@@ -20,6 +20,8 @@ const Jet = {
   FLAME: { core: [1.0, 0.86, 0.55], mid: [1.0, 0.42, 0.10], base: [0.30, 0.45, 1.0], milLen: 1.3, abLen: 6.4, diamonds: 4 },
   NOZZLES: [[0.78, -0.02, 9.55], [-0.78, -0.02, 9.55]],
   WINGTIPS: [[6.9, -0.05, 4.6], [-6.9, -0.05, 4.6]],
+  // 기관총 총구 (오른쪽, 왼쪽): 날개 뿌리 앞쪽, 흡입구와 날개가 만나는 곳 위
+  GUNS: [[1.80, 0.06, -2.86], [-1.80, 0.06, -2.86]],
 
   /* ---------- 도형 쌓기 도구 ---------- */
   // 삼각형을 쌓아 하나의 지오메트리로 만든다. 면마다 법선이 따로라 각진 스텔스 느낌이 난다
@@ -242,6 +244,23 @@ const Jet = {
         return { p: [[xi, 0.14, zt], [xo, 0.04, zt], [sx * Core.lerp(1.82, 1.4, k), -0.58, z], [xi, -0.52, z]], c: [sx * 1.4, -0.22, z] };
       };
       b.loft([ring(-4.4, 0, true), ring(-2.6, 0.3, false), ring(-0.8, 1, false)], 0, 2, null);
+
+      // 기관총: 날개 뿌리 위 길쭉한 덮개 + 앞으로 살짝 나온 총열 + 어두운 총구
+      const G = Jet.GUNS[sx > 0 ? 0 : 1];
+      b.loft([
+        { p: [[G[0] - 0.13, 0.0, -2.55], [G[0], 0.13, -2.55], [G[0] + 0.13, 0.0, -2.55]], c: [G[0], 0.04, -2.55] },
+        { p: [[G[0] - 0.15, -0.02, -1.6], [G[0], 0.16, -1.6], [G[0] + 0.15, -0.02, -1.6]], c: [G[0], 0.04, -1.6] },
+        { p: [[G[0] - 0.10, -0.02, -0.4], [G[0], 0.05, -0.4], [G[0] + 0.10, -0.02, -0.4]], c: [G[0], 0.0, -0.4] }
+      ], 0, 2, null);
+      const brl = new THREE.Matrix4().makeRotationX(Math.PI / 2).setPosition(G[0], G[1], G[2] + 0.2);
+      b.addGeo(new THREE.CylinderGeometry(0.05, 0.06, 0.42, 8, 1, true), brl, 3);
+      b.addGeo(new THREE.CircleGeometry(0.045, 8), new THREE.Matrix4().makeRotationY(Math.PI).setPosition(G[0], G[1], G[2] + 0.01), 2);
+      // 총구 덮개 홈: 덮개 등줄기를 따라 붙인 어두운 줄 (등줄기 양쪽 비탈에 맞춰 두 장)
+      const ridge = (z) => { const k = (z + 2.55) / 0.95; return [0.13 + 0.03 * k + 0.008, 1.0 + 0.2 * k]; };
+      for (let e = -1; e <= 1; e += 2) {
+        const za = -2.5, zb = -1.75, ra = ridge(za), rb = ridge(zb), w = 0.065;
+        b.quad([G[0], ra[0], za], [G[0] + e * w, ra[0] - w * ra[1], za], [G[0] + e * w, rb[0] - w * rb[1], zb], [G[0], rb[0], zb], 2, [G[0], -1, -2.1]);
+      }
 
       // 엔진 노즐: 꽃잎 모양으로 각진 원통 + 안쪽 어두운 면
       const noz = new THREE.Matrix4().makeRotationX(Math.PI / 2).setPosition(sx * 0.78, -0.02, 9.05);

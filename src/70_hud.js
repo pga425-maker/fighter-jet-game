@@ -6,6 +6,7 @@
  * - 가운데 아래: 무장창 그림 (외부 8 + 내부 6, 문 열림) / 오른쪽 아래: 레이더 화면 (적 레이더에 잡히는 거리)
  * - 경고: PULL UP, STALL, OVERHEAT / 높은 G에서 블랙아웃, 마이너스 G에서 레드아웃
  * - 표적: 화면 안이면 상자(이름·거리), 화면 밖이면 가장자리 화살표, 레이더에 점, 오른쪽 위에 무리·남은 표적
+ * - 기관총: 리드 조준원(기수 표시를 여기에 맞추고 쏜다), 왼쪽 아래 GUN 열 게이지, 과열 경고
  * 방향이 있는 표시는 '월드 방향 → 카메라로 투영'해서 그리므로 3인칭·콕핏 어디서나 맞는 자리에 온다
  * ========================================================================== */
 const Hud = {
@@ -92,6 +93,7 @@ const Hud = {
     ctx.restore();
     Hud.targets();
     Hud.markers(p, fwd);
+    Hud.gun();
     Hud.compass(fwd);
     Hud.tapes(fs);
     Hud.engine(p);
@@ -119,7 +121,7 @@ const Hud = {
       const t = Targets.list[i];
       if (!t.alive) continue;
       left++;
-      const dist = cam.position.distanceTo(t.pos), col = t.hp < t.hpMax * 0.5 ? C.caution : C.color;
+      const dist = cam.position.distanceTo(t.pos), col = t.flash > 0 ? '#ffffff' : t.hp < t.hpMax * 0.5 ? C.caution : C.color;
       ctx.strokeStyle = col; ctx.fillStyle = col;
       const on = Hud.projPt(t.pos, pt) && pt.x > mx && pt.x < W - mx && pt.y > my && pt.y < H - my;
       if (on) {
@@ -205,6 +207,31 @@ const Hud = {
       ctx.beginPath(); ctx.arc(P[2].x, P[2].y, 1.8 * s, 0, Math.PI * 2); ctx.fill();
       ctx.globalAlpha = 1;
     }
+  },
+
+  /* ---------- 리드 조준원 ----------
+   * 표적이 기관총 사거리 안이면, 지금 쏘면 맞는 방향에 원을 그린다. 기수 표시(W)를 원 가운데에 맞추고 쏜다
+   * 원 둘레의 굵은 호는 남은 거리 (사거리 끝에서 0, 가까울수록 찬다). 표적 상자와 가는 선으로 잇는다 */
+  gun: function () {
+    const L = Wep.lead, ctx = Hud.ctx, s = Hud.s, P = Hud._p;
+    if (!L.on || !L.t || !Hud.proj(L.dir, P[3])) return;
+    const x = P[3].x, y = P[3].y, r = 16 * s;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(x, y, 2 * s, 0, Math.PI * 2); ctx.fill();
+    const k = Core.clamp(1 - L.dist / CONFIG.gun.range, 0, 1);
+    ctx.save(); ctx.lineWidth = 3.5 * s;
+    ctx.beginPath(); ctx.arc(x, y, r + 4 * s, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2); ctx.stroke();
+    ctx.restore();
+    if (Hud.projPt(L.t.pos, P[4])) {
+      const dx = P[4].x - x, dy = P[4].y - y, d = Math.hypot(dx, dy);
+      if (d > r + 12 * s) {
+        ctx.save(); ctx.globalAlpha = 0.55; ctx.setLineDash([4 * s, 4 * s]);
+        ctx.beginPath(); ctx.moveTo(x + dx / d * r, y + dy / d * r); ctx.lineTo(P[4].x - dx / d * 8 * s, P[4].y - dy / d * 8 * s); ctx.stroke();
+        ctx.restore();
+      }
+    }
+    Hud.font(11); ctx.textAlign = 'left';
+    ctx.fillText('GUN ' + Math.round(L.dist), x + r + 8 * s, y + 4 * s);
   },
 
   /* ---------- 컴퍼스 (북쪽 = -Z) ---------- */
@@ -303,6 +330,7 @@ const Hud = {
     const blink = Math.floor(Main.simTime * 3) % 2 === 0;
     bar('AB', fs.abGauge, fs.abGauge < 0.2 ? C.caution : '#8fdcff', Math.round(fs.abGauge * 100) + '%');
     bar('HEAT', fs.heat, fs.overheat ? (blink ? C.warn : C.caution) : fs.heat > 0.75 ? C.caution : C.color, fs.overheat ? 'LOCK' : Math.round(fs.heat * 100) + '%');
+    bar('GUN', Wep.heat, Wep.lock > 0 ? (blink ? C.warn : C.caution) : Wep.heat > 0.75 ? C.caution : C.color, Wep.lock > 0 ? 'LOCK ' + Math.ceil(Wep.lock) : Math.round(Wep.heat * 100) + '%');
     ctx.strokeStyle = C.color; ctx.fillStyle = C.color;
     Hud.font(12); ctx.textAlign = 'left';
     const m = Input.man;
@@ -420,13 +448,14 @@ const Hud = {
     if (sink > 1 && fs.alt < 3000 && fs.alt / sink < C.pullUpTime + sink / C.pullUpSink) list.push(['PULL UP', C.warn, true]);
     if (fs.stallWarn) list.push([fs.stall ? 'STALL' : 'LOW SPEED', C.warn, fs.stall]);
     if (fs.overheat) list.push(['OVERHEAT', C.caution, false]);
+    if (Wep.lock > 0) list.push(['GUN OVERHEAT', C.caution, false]);
     if (Hud.black > 0.35) list.push(['BLACKOUT', C.caution, false]);
     let y = Hud.H / 2 + 96 * s;
     ctx.textAlign = 'center';
     for (let i = 0; i < list.length; i++) {
       const w = list[i];
       if (w[2] && !blink) { y += 26 * s; continue; }
-      Hud.box(cx, y, 116, 22, w[0], 15, w[1]);
+      Hud.box(cx, y, Math.max(116, w[0].length * 10), 22, w[0], 15, w[1]);
       y += 26 * s;
     }
   }

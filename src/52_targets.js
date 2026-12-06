@@ -113,7 +113,7 @@ const Targets = {
       kind: kind, name: T.name, hp: T.hp, hpMax: T.hp, alive: true, dying: 0, root: mesh,
       pos: new THREE.Vector3(o.x, o.y, o.z), vel: new THREE.Vector3(), q: new THREE.Quaternion(),
       heading: o.heading, speed: o.speed, turn: o.turn || 0, phase: Core.rnd() * 6.3,
-      alt: o.y, bank: 0, pitch: 0, smokeT: 0, wakeT: 0, sinkRoll: (Core.rnd() < 0.5 ? -1 : 1),
+      alt: o.y, bank: 0, pitch: 0, flash: 0, smokeT: 0, wakeT: 0, sinkRoll: (Core.rnd() < 0.5 ? -1 : 1),
       caps: Targets.CAPS[kind], radius: kind === 'air' ? 4 : kind === 'ship' ? 56 : 125
     };
     Targets.list.push(t);
@@ -161,6 +161,7 @@ const Targets = {
     for (let i = Targets.list.length - 1; i >= 0; i--) {
       const t = Targets.list[i];
       if (t.kind === 'air') Targets.flyDrone(t, dt); else Targets.sail(t, dt);
+      if (t.flash > 0) t.flash -= dt;                 // 탄에 맞으면 HUD 상자가 잠깐 하얗게
       if (!t.alive && t.dying > (t.kind === 'air' ? 0 : C.sinkTime)) {
         World.scene.remove(t.root);
         Targets.list.splice(i, 1);

@@ -1,6 +1,6 @@
 /* ==========================================================================
  * 효과(Fx): 날개 끝 베이퍼 같은 꼬리 리본, 파티클 풀(불꽃·연기·물보라), 폭발
- * (미사일 연기 트레일·예광탄은 Phase 2에서 여기에 더한다)
+ * 예광탄 줄(Streaks), 기관총 불꽃·피격 불티·물보라 (미사일 연기 트레일은 Phase 2-3에서 더한다)
  * ========================================================================== */
 const Fx = {
   trails: [],
@@ -159,6 +159,98 @@ const Fx = {
     }
 
     count() { return this.max - this.free.length; }
+  },
+
+  /* ---------- 예광탄 줄 ----------
+   * 탄 하나를 머리(앞)에서 꼬리로 갈수록 옅어지는 납작한 띠로 그린다. 띠는 늘 카메라를 보게 편다
+   * 매 프레임 begin → add(탄마다) → end. 멀리 있어도 약 2px보다 가늘어지지 않는다 */
+  Streaks: class {
+    constructor(max, color) {
+      this.max = max; this.n = 0;
+      this.posArr = new Float32Array(max * 4 * 3);
+      this.uvArr = new Float32Array(max * 4 * 2);
+      const geo = new THREE.BufferGeometry(), idx = [];
+      geo.setAttribute('position', new THREE.BufferAttribute(this.posArr, 3));
+      geo.setAttribute('aUV', new THREE.BufferAttribute(this.uvArr, 2));
+      for (let i = 0; i < max; i++) { const a = i * 4; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+      geo.setIndex(idx);
+      geo.setDrawRange(0, 0);
+      this.geo = geo;
+      this.mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+        uniforms: { uCol: { value: new THREE.Vector3().fromArray(color) } },
+        vertexShader:
+          'attribute vec2 aUV;\nvarying vec2 vUV;\n' +
+          'void main(){ vUV = aUV; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }\n',
+        fragmentShader:
+          'uniform vec3 uCol;\nvarying vec2 vUV;\n' +
+          'void main(){ float w = 1.0 - vUV.x * vUV.x; float a = w * w * vUV.y * vUV.y;\n' +
+          '  vec3 c = mix(uCol, vec3(uCol.r, uCol.r * 0.9, uCol.r * 0.7), w * vUV.y * 0.6);\n' +   // 가운데·머리는 하얗게
+          '  gl_FragColor = vec4(c * a, a);' + World.GLSL_OUT + '}\n',
+        transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending
+      }));
+      this.mesh.frustumCulled = false;
+      this.mesh.renderOrder = 12;
+      World.scene.add(this.mesh);
+    }
+
+    begin(cam) {
+      this.n = 0; this.cam = cam;
+      // 화면 1px이 거리 1m에서 몇 m인지 (최소 굵기 계산용)
+      const c = World.camera;
+      this.pxAng = 2 * Math.tan(c.fov * Core.DEG / 2) / Math.max(1, World.renderer.domElement.height);
+    }
+
+    // h: 머리 위치, d: 진행 방향(단위 벡터), len: 길이(m), w: 굵기(m)
+    add(h, d, len, w) {
+      if (this.n >= this.max) return;
+      const cam = this.cam, P = this.posArr, U = this.uvArr, i = this.n++;
+      const tx = h.x - d.x * len, ty = h.y - d.y * len, tz = h.z - d.z * len;
+      const cx = cam.x - h.x, cy = cam.y - h.y, cz = cam.z - h.z, dist = Math.sqrt(cx * cx + cy * cy + cz * cz);
+      let sx = d.y * cz - d.z * cy, sy = d.z * cx - d.x * cz, sz = d.x * cy - d.y * cx;
+      const hw = Math.max(w, dist * this.pxAng * 2.2) * 0.5 / (Math.sqrt(sx * sx + sy * sy + sz * sz) || 1);
+      sx *= hw; sy *= hw; sz *= hw;
+      const o = i * 12;
+      P[o] = h.x - sx; P[o + 1] = h.y - sy; P[o + 2] = h.z - sz;
+      P[o + 3] = h.x + sx; P[o + 4] = h.y + sy; P[o + 5] = h.z + sz;
+      P[o + 6] = tx - sx; P[o + 7] = ty - sy; P[o + 8] = tz - sz;
+      P[o + 9] = tx + sx; P[o + 10] = ty + sy; P[o + 11] = tz + sz;
+      const q = i * 8;
+      U[q] = -1; U[q + 1] = 1; U[q + 2] = 1; U[q + 3] = 1; U[q + 4] = -1; U[q + 5] = 0; U[q + 6] = 1; U[q + 7] = 0;
+    }
+
+    end() {
+      if (this.n) { this.geo.attributes.position.needsUpdate = true; this.geo.attributes.aUV.needsUpdate = true; }
+      this.geo.setDrawRange(0, this.n * 6);
+    }
+  },
+
+  // 기관총 총구 불꽃: 총구에 붙어 가는 짧은 번쩍임 (v: 기체 속도)
+  muzzle: function (p, v) {
+    const F = Fx.pools.fire, R = Core.rnd;
+    F.spawn({ x: p.x, y: p.y, z: p.z, vx: v.x, vy: v.y, vz: v.z, life: 0.04, s0: 0.55 + R() * 0.3, s1: 0.25, c0: [5, 3.4, 1.2, 1], c1: [3.5, 1.5, 0.3, 0.8], c2: [1, 0.3, 0.05, 0] });
+  },
+
+  // 탄이 맞은 곳의 불티와 작은 연기 (size: 크기 배율, 멀리서 쏘는 배는 크게)
+  spark: function (p, size) {
+    const F = Fx.pools.fire, S = Fx.pools.smoke, R = Core.rnd;
+    for (let i = 0; i < 4; i++) {
+      const d = Fx._dir(), sp = 10 + R() * 25;
+      F.spawn({ x: p.x, y: p.y, z: p.z, vx: d[0] * sp, vy: d[1] * sp, vz: d[2] * sp, life: 0.15 + R() * 0.2,
+        s0: 0.9 * size, s1: 0.3 * size, drag: 3, grav: 9.8, c0: [6, 4.4, 2, 1], c1: [4, 1.6, 0.3, 0.9], c2: [1, 0.2, 0.05, 0] });
+    }
+    F.spawn({ x: p.x, y: p.y, z: p.z, life: 0.08, s0: 2.2 * size, s1: 1.2 * size, c0: [6, 5, 3, 1], c1: [3, 1.5, 0.4, 0.6], c2: [1, 0.3, 0.05, 0] });
+    S.spawn({ x: p.x, y: p.y, z: p.z, vy: 1.5, life: 0.9 + R() * 0.5, s0: 1 * size, s1: 4 * size, drag: 1, rise: 1,
+      c0: [0.2, 0.19, 0.18, 0.5], c1: [0.25, 0.24, 0.23, 0.35], c2: [0.3, 0.3, 0.3, 0] });
+  },
+
+  // 탄이 바다에 떨어진 곳의 물보라 (가늘게 솟았다가 떨어진다)
+  splash: function (p) {
+    const S = Fx.pools.smoke, R = Core.rnd;
+    for (let i = 0; i < 4; i++) {
+      S.spawn({ x: p.x + (R() - 0.5) * 1.5, y: 0.5, z: p.z + (R() - 0.5) * 1.5, vx: (R() - 0.5) * 3, vy: 10 + R() * 14, vz: (R() - 0.5) * 3,
+        life: 1.1 + R() * 0.7, s0: 1.4, s1: 4.5 + R() * 2.5, drag: 0.5, grav: 9.8,
+        c0: [0.95, 0.97, 1.0, 0.85], c1: [0.88, 0.92, 0.96, 0.6], c2: [0.85, 0.88, 0.92, 0] });
+    }
   },
 
   init: function () {

@@ -4,13 +4,14 @@
  * - 마우스 에임(기본): 마우스는 '가고 싶은 방향'을 움직이고, 자동 조종이 기수를 그쪽으로 돌린다
  * - 마우스 직접 조종: 마우스가 조종간 (위아래 = 피치, 좌우 = 롤)
  * - W/S 스로틀 (0에서 S를 더 누르면 에어브레이크), A/D 롤, Q/E 요, Shift 애프터버너
- * - Space 특수 회피 기동: 느리면 코브라, 빠르면 배럴롤 / C 시점 바꾸기
+ * - Space 특수 회피 기동: 느리면 코브라, 빠르면 배럴롤 / C 시점 바꾸기 / 좌클릭 기관총
  * - Ctrl은 쓰지 않는다 (Ctrl+W가 탭을 닫는다)
  * ========================================================================== */
 const Input = {
   keys: {},              // 지금 눌려 있는 키 (e.code)
   pressed: {},           // 새로 눌렸지만 아직 처리하지 않은 키
   locked: false,         // 마우스가 화면에 잠겼나
+  fire: false,           // 좌클릭(기관총)을 누르고 있나
   started: false,        // 한 번이라도 시작했나 (처음 화면 → 일시정지 화면 구분)
   active: true,          // false면 입력을 넣지 않는다 (테스트가 p.inp를 직접 넣을 때)
   mode: CONFIG.input.mode,
@@ -37,10 +38,12 @@ const Input = {
       if (e.code === 'KeyC' && !e.repeat) Cam.next();
     });
     document.addEventListener('keyup', function (e) { Input.keys[e.code] = false; });
-    window.addEventListener('blur', function () { Input.keys = {}; });
+    window.addEventListener('blur', function () { Input.keys = {}; Input.fire = false; });
     document.addEventListener('contextmenu', function (e) { e.preventDefault(); });   // 우클릭 메뉴 막기 (우클릭은 미사일)
     document.addEventListener('mousemove', function (e) { if (Input.locked) Input.mouse(e.movementX || 0, e.movementY || 0); });
     cv.addEventListener('mousedown', function () { if (!Input.locked) Input.lock(); });
+    document.addEventListener('mousedown', function (e) { if (Input.locked && e.button === 0) Input.fire = true; });
+    document.addEventListener('mouseup', function (e) { if (e.button === 0) Input.fire = false; });
     Core.$('menu').addEventListener('click', function () { Input.lock(); });
     Core.$('gfx-btn').addEventListener('click', function (e) {
       e.stopPropagation();
@@ -52,7 +55,7 @@ const Input = {
     });
     document.addEventListener('pointerlockchange', function () {
       Input.locked = document.pointerLockElement === cv;
-      Input.keys = {}; Input.pressed = {};
+      Input.keys = {}; Input.pressed = {}; Input.fire = false;
       if (Input.locked) Input.started = true;
       Main.setPaused(!Input.locked && Input.started);
       Input.showMenu(!Input.locked);

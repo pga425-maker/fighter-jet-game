@@ -26,6 +26,7 @@ const Main = {
     }
     Clouds.init();
     Fx.init();
+    Wep.init();
     Main.spawnPlayer();
     Targets.init();
     Input.init();
@@ -107,6 +108,7 @@ const Main = {
     p.dead = false; p.deadT = 0;
     p.jet.root.visible = true;
     Jet.reload(p.jet);                                  // 다시 시작하면 미사일도 다시 채운다
+    Wep.reset();
     Input.resetAim(fs);
     Cam.ready = false;
     Main.syncPlayer();
@@ -149,6 +151,7 @@ const Main = {
     if (!p) return;
     Hud.step(dt, p);
     Targets.update(dt);
+    Wep.step(dt, p);                                 // 기관총 (죽은 뒤에도 날아가던 탄은 계속 간다)
     if (p.dead) {
       p.deadT += dt;
       if (p.deadT >= CONFIG.crash.respawn) Main.respawn();
@@ -185,6 +188,7 @@ const Main = {
     const t1 = performance.now();
 
     if (Main.player) { Main.syncPlayer(); Cam.update(dt, Main.player); Hud.update(dt, Main.player); }
+    Wep.draw(World.camera.position);
     Fx.update(Main.simTime, World.camera.position);
     World.update(Main.simTime);
     Clouds.update(Main.simTime);
