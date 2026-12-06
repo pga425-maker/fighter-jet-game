@@ -22,6 +22,7 @@ const Main = {
     Fx.init();
     Main.spawnPlayer();
     Input.init();
+    Hud.init();
     requestAnimationFrame(Main.frame);
   },
 
@@ -88,6 +89,7 @@ const Main = {
     Main.simTime += dt;
     const p = Main.player;
     if (!p) return;
+    Hud.step(dt, p);
     if (p.dead) {
       p.deadT += dt;
       if (p.deadT >= CONFIG.crash.respawn) Main.respawn();
@@ -118,7 +120,7 @@ const Main = {
     while (Main.acc >= S.step && n < S.maxSteps) { Main.update(S.step); Main.acc -= S.step; n++; }
     if (n === S.maxSteps) Main.acc = 0;                               // 너무 밀리면 남은 시간은 버린다
 
-    if (Main.player) { Main.syncPlayer(); Cam.update(dt, Main.player); }
+    if (Main.player) { Main.syncPlayer(); Cam.update(dt, Main.player); Hud.update(dt, Main.player); }
     Fx.update(Main.simTime, World.camera.position);
     World.update(Main.simTime);
     World.render();

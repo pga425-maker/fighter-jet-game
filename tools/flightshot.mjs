@@ -12,7 +12,7 @@ await page.evaluate(() => {
   const d = window.__dbg; d.Main.hold = true;
   window.__sync = d.Main.syncPlayer; d.Main.syncPlayer = function () {};   // 게임 화면이 카메라를 덮어쓰지 않게
   window.__cam = d.Cam.update; d.Cam.update = function () {};
-  d.Input.active = false; d.Input.showMenu(false);                     // 조종 입력은 이 도구가 p.inp에 직접 넣는다
+  d.Input.active = false; d.Input.showMenu(false); document.getElementById('hud').style.display = 'none';                     // 조종 입력은 이 도구가 p.inp에 직접 넣는다
   d.World.setEnv('sunset');
   d.Flight.place(d.Main.player.fs, 0, 1500, 0, 250 * Math.PI / 180, 240); d.Main.player.fs.thrust = 150000;
 });

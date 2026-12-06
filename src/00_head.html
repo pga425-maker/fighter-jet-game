@@ -21,15 +21,10 @@ html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--text);fo
 #hud{position:fixed;inset:0;pointer-events:none}
 .off{display:none !important}
 
-/* ---------- 조준원·기수 표시 (화면 위치는 Cam이 transform으로 옮긴다) ---------- */
-.mark{position:absolute;left:0;top:0;will-change:transform}
-#aim{width:30px;height:30px;margin:-15px 0 0 -15px;border:2px solid rgba(157,255,176,.85);border-radius:50%;
-  box-shadow:0 0 0 1px rgba(0,0,0,.25)}
-#aim::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:var(--hud)}
-#nose{width:34px;height:34px;margin:-17px 0 0 -17px}
-#nose::before,#nose::after{content:"";position:absolute}
-#nose::before{left:0;right:0;top:16px;height:2px;background:linear-gradient(90deg,var(--hud) 0 36%,transparent 36% 64%,var(--hud) 64% 100%)}
-#nose::after{left:16px;top:4px;width:2px;height:9px;background:var(--hud)}
+/* ---------- HUD 캔버스, 블랙아웃·레드아웃 ---------- */
+#hudc{position:absolute;inset:0;width:100%;height:100%}
+#gfx,#rfx{position:absolute;inset:0;opacity:0}
+#rfx{background:radial-gradient(circle at 50% 50%,rgba(150,0,0,.35) 20%,rgba(120,0,0,.9) 85%)}
 
 /* ---------- 처음·일시정지 화면 ---------- */
 #menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;cursor:pointer;
@@ -54,8 +49,9 @@ html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--text);fo
 <body>
 <canvas id="game" tabindex="0"></canvas>
 <div id="hud">
-  <div id="nose" class="mark off"></div>
-  <div id="aim" class="mark off"></div>
+  <canvas id="hudc"></canvas>
+  <div id="gfx"></div>
+  <div id="rfx"></div>
 </div>
 
 <div id="menu">
@@ -65,7 +61,7 @@ html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--text);fo
     <p id="menu-hint">클릭하면 시작합니다</p>
     <button id="mode-btn" type="button"></button>
     <div class="keys">
-      <b>마우스</b><span>가고 싶은 방향 (원 = 조준, 십자 = 기수)</span>
+      <b>마우스</b><span>가고 싶은 방향 (원 = 조준, W 모양 = 기수, 날개 달린 원 = 실제 진행 방향)</span>
       <b>W / S</b><span>가속 / 감속. 최저 속도에서 S를 계속 누르면 에어브레이크</span>
       <b>A / D</b><span>좌우 기울기 (롤)</span>
       <b>Q / E</b><span>좌우 요 (러더)</span>

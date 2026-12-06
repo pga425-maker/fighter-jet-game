@@ -4,7 +4,6 @@
  * - 직접 조종: 카메라가 기체 뒤에 붙어 기체와 함께 기운다 (살짝 늦게 따라와 움직임이 느껴진다)
  * - 애프터버너·빠른 속도에서 시야각이 넓어지고, 애프터버너·높은 G·실속에서 화면이 흔들린다
  * - 추락하면 폭발 지점을 천천히 돌며 비춘다
- * 조준원(마우스가 가리키는 방향)과 기수 표시(기체가 실제로 향한 방향)도 여기서 화면에 놓는다
  * ========================================================================== */
 const Cam = {
   VIEWS: ['chase', 'cockpit'],
@@ -72,23 +71,7 @@ const Cam = {
     }
     Cam.fov = Core.damp(Cam.fov, fovT, 3, dt);
     if (Math.abs(cam.fov - Cam.fov) > 0.01) { cam.fov = Cam.fov; cam.updateProjectionMatrix(); }
-    Cam.reticles(p);
-  },
-
-  // 화면 표시: 조준원(마우스 에임)과 기수 표시
-  reticles: function (p) {
-    const fs = p.fs, show = !p.dead && !Main.paused;
-    Cam.place('aim', show && Input.mode === 'aim' ? Cam._p.copy(fs.pos).addScaledVector(Input.aimDir, 3000) : null);
-    Cam.place('nose', show ? Cam._p.copy(fs.pos).add(Cam._a.set(0, 0, -3000).applyQuaternion(fs.q)) : null);
-  },
-
-  place: function (id, wp) {
-    const el = Core.$(id);
-    if (!wp) { el.classList.add('off'); return; }
-    wp.project(World.camera);
-    if (wp.z > 1 || wp.z < -1) { el.classList.add('off'); return; }
-    const w = window.innerWidth, h = window.innerHeight;
-    el.classList.remove('off');
-    el.style.transform = 'translate(' + ((wp.x * 0.5 + 0.5) * w).toFixed(1) + 'px,' + ((-wp.y * 0.5 + 0.5) * h).toFixed(1) + 'px)';
+    cam.updateMatrixWorld();
+    cam.matrixWorldInverse.copy(cam.matrixWorld).invert();   // HUD가 같은 프레임에 바로 투영할 수 있게
   }
 };
