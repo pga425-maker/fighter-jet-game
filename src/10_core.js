@@ -201,6 +201,40 @@ const CONFIG = {
     tracerWidth: 0.5      // 예광탄 굵기 (m). 멀어도 약 2px보다 가늘어지지 않는다
   },
 
+  // 미사일 (게임 밸런스용 수치. 실제 무기 성능을 옮긴 값이 아니다)
+  // target: 'air' 드론 / 'ship' 표적함 / 'big' 대형 표적함, range: 쏠 수 있는 거리 [최소, 최대] (m)
+  // speed: 최고 속도 (m/s), accel: 엔진이 붙는 동안 가속 (m/s²), burn: 엔진 시간 (초. 그 뒤는 coast로 느려진다), life: 최대 비행 시간
+  // maxG: 꺾는 힘 한계, nav: 비례항법 세기 (클수록 앞질러 꺾는다), lockTime: 락온 걸리는 시간, cone: 락온 원 반지름 (°)
+  // dmg: 직접 맞으면 피해, fuze: 근접 신관 반경 (m. 이 안으로 스쳐 지나가면 저절로 터지고 피해는 proxMul배), blast: 폭발 크기
+  // store: 외부 파일론에 달렸을 때 항력·레이더 반사 배율, skim: 바다 위를 나는 높이 (m. 없으면 공대공)
+  missiles: {
+    sr: { name: 'SRM', target: 'air', range: [400, 4000], speed: 850, accel: 420, burn: 3, coast: 25, life: 8, maxG: 40, nav: 4, lockTime: 0.8, cone: 12, dmg: 100, fuze: 10, blast: 0.55, store: 0.7 },
+    mr: { name: 'MRM', target: 'air', range: [1000, 15000], speed: 1000, accel: 320, burn: 6, coast: 25, life: 25, maxG: 30, nav: 4, lockTime: 1.5, cone: 8, dmg: 100, fuze: 12, blast: 0.65, store: 1.0 },
+    as: { name: 'ASM', target: 'ship', range: [1000, 20000], speed: 280, accel: 90, burn: 999, coast: 0, life: 110, maxG: 12, nav: 3.5, lockTime: 2.0, cone: 8, dmg: 600, fuze: 14, blast: 1.3, store: 1.3, skim: 12 },
+    hs: { name: 'HASM', target: 'big', range: [1000, 25000], speed: 260, accel: 80, burn: 999, coast: 0, life: 130, maxG: 10, nav: 3.5, lockTime: 2.5, cone: 6, dmg: 1600, fuze: 18, blast: 1.8, store: 1.8, skim: 10 },
+    tlam: { name: 'TLAM', target: 'ship', range: [0, 99999], speed: 300, accel: 0, burn: 999, coast: 0, life: 80, maxG: 8, nav: 3.5, lockTime: 0, cone: 0, dmg: 3000, fuze: 20, blast: 2.4, store: 0, skim: 15,
+      popup: 1800, popAlt: 120, dive: 650 }      // 토마호크: 1.8km 앞에서 120m로 솟았다가 650m 앞에서 내리꽂는다
+  },
+  // 표적 종류마다 고르는 순서 (앞이 없거나 사거리 밖이면 다음 것으로 대신 쓴다)
+  missilePick: { air: ['sr', 'mr'], ship: ['as', 'hs'], big: ['hs', 'as'] },
+  proxMul: 0.6,           // 근접 폭발 피해 = 직접 맞을 때의 60% (내 기체도 똑같이 받는다)
+
+  // 자동 락온: 락온 원 안에 표적이 lockTime 동안 머물면 LOCK. 우클릭/R로 쏜다
+  lock: {
+    idleCone: 10,         // 표적이 없을 때 그리는 원 반지름 (°)
+    edge: 1.3,            // 표적이 원 반지름의 이 배수 안에 오면 원이 표적 쪽으로 미끄러져 붙는다 (시커 언케이지)
+    slew: 7,              // 원이 표적으로 미끄러지는 빠르기
+    lose: 2.0,            // 표적이 기수에서 원 반지름의 이 배수보다 벌어지면 풀린다
+    refire: 0.35,         // 연달아 쏠 때 최소 간격 (초)
+    arm: 0.6              // 쏜 뒤 이 시간(초)이 지나야 신관이 켜진다 (내 기체 옆에서 터지지 않게)
+  },
+
+  // 토마호크 지원 사격 (V): LOCK한 배 표적에 아군 함정이 쏜다. 수평선 너머 dist(m)에서 해면을 따라 날아온다
+  support: { cooldown: 40, dist: 9000 },
+
+  // 내 기체
+  player: { hp: 100, bodyR: 5 },   // bodyR: 미사일 신관이 재는 내 기체 크기 (m)
+
   camera: {
     dist: 24, height: 4.6, // 3인칭: 기체 뒤 거리, 위 높이 (m)
     lookAhead: 80,        // 3인칭: 조준 방향으로 이만큼 앞을 본다 (기체가 화면 조금 아래에 온다)

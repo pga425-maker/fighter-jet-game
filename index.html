@@ -297,6 +297,40 @@ const CONFIG = {
     tracerWidth: 0.5      // 예광탄 굵기 (m). 멀어도 약 2px보다 가늘어지지 않는다
   },
 
+  // 미사일 (게임 밸런스용 수치. 실제 무기 성능을 옮긴 값이 아니다)
+  // target: 'air' 드론 / 'ship' 표적함 / 'big' 대형 표적함, range: 쏠 수 있는 거리 [최소, 최대] (m)
+  // speed: 최고 속도 (m/s), accel: 엔진이 붙는 동안 가속 (m/s²), burn: 엔진 시간 (초. 그 뒤는 coast로 느려진다), life: 최대 비행 시간
+  // maxG: 꺾는 힘 한계, nav: 비례항법 세기 (클수록 앞질러 꺾는다), lockTime: 락온 걸리는 시간, cone: 락온 원 반지름 (°)
+  // dmg: 직접 맞으면 피해, fuze: 근접 신관 반경 (m. 이 안으로 스쳐 지나가면 저절로 터지고 피해는 proxMul배), blast: 폭발 크기
+  // store: 외부 파일론에 달렸을 때 항력·레이더 반사 배율, skim: 바다 위를 나는 높이 (m. 없으면 공대공)
+  missiles: {
+    sr: { name: 'SRM', target: 'air', range: [400, 4000], speed: 850, accel: 420, burn: 3, coast: 25, life: 8, maxG: 40, nav: 4, lockTime: 0.8, cone: 12, dmg: 100, fuze: 10, blast: 0.55, store: 0.7 },
+    mr: { name: 'MRM', target: 'air', range: [1000, 15000], speed: 1000, accel: 320, burn: 6, coast: 25, life: 25, maxG: 30, nav: 4, lockTime: 1.5, cone: 8, dmg: 100, fuze: 12, blast: 0.65, store: 1.0 },
+    as: { name: 'ASM', target: 'ship', range: [1000, 20000], speed: 280, accel: 90, burn: 999, coast: 0, life: 110, maxG: 12, nav: 3.5, lockTime: 2.0, cone: 8, dmg: 600, fuze: 14, blast: 1.3, store: 1.3, skim: 12 },
+    hs: { name: 'HASM', target: 'big', range: [1000, 25000], speed: 260, accel: 80, burn: 999, coast: 0, life: 130, maxG: 10, nav: 3.5, lockTime: 2.5, cone: 6, dmg: 1600, fuze: 18, blast: 1.8, store: 1.8, skim: 10 },
+    tlam: { name: 'TLAM', target: 'ship', range: [0, 99999], speed: 300, accel: 0, burn: 999, coast: 0, life: 80, maxG: 8, nav: 3.5, lockTime: 0, cone: 0, dmg: 3000, fuze: 20, blast: 2.4, store: 0, skim: 15,
+      popup: 1800, popAlt: 120, dive: 650 }      // 토마호크: 1.8km 앞에서 120m로 솟았다가 650m 앞에서 내리꽂는다
+  },
+  // 표적 종류마다 고르는 순서 (앞이 없거나 사거리 밖이면 다음 것으로 대신 쓴다)
+  missilePick: { air: ['sr', 'mr'], ship: ['as', 'hs'], big: ['hs', 'as'] },
+  proxMul: 0.6,           // 근접 폭발 피해 = 직접 맞을 때의 60% (내 기체도 똑같이 받는다)
+
+  // 자동 락온: 락온 원 안에 표적이 lockTime 동안 머물면 LOCK. 우클릭/R로 쏜다
+  lock: {
+    idleCone: 10,         // 표적이 없을 때 그리는 원 반지름 (°)
+    edge: 1.3,            // 표적이 원 반지름의 이 배수 안에 오면 원이 표적 쪽으로 미끄러져 붙는다 (시커 언케이지)
+    slew: 7,              // 원이 표적으로 미끄러지는 빠르기
+    lose: 2.0,            // 표적이 기수에서 원 반지름의 이 배수보다 벌어지면 풀린다
+    refire: 0.35,         // 연달아 쏠 때 최소 간격 (초)
+    arm: 0.6              // 쏜 뒤 이 시간(초)이 지나야 신관이 켜진다 (내 기체 옆에서 터지지 않게)
+  },
+
+  // 토마호크 지원 사격 (V): LOCK한 배 표적에 아군 함정이 쏜다. 수평선 너머 dist(m)에서 해면을 따라 날아온다
+  support: { cooldown: 40, dist: 9000 },
+
+  // 내 기체
+  player: { hp: 100, bodyR: 5 },   // bodyR: 미사일 신관이 재는 내 기체 크기 (m)
+
   camera: {
     dist: 24, height: 4.6, // 3인칭: 기체 뒤 거리, 위 높이 (m)
     lookAhead: 80,        // 3인칭: 조준 방향으로 이만큼 앞을 본다 (기체가 화면 조금 아래에 온다)
@@ -995,6 +1029,7 @@ const Fx = {
       this.spread = o.spread || 1.6;         // 끝으로 갈수록 몇 배까지 넓어지는지
       this.alpha = o.alpha || 0.55;
       this.nearFade = o.nearFade || [6, 26];  // 카메라와 이 거리(m) 사이에서 옅어진다
+      this.soft = !!o.soft;                  // true면 띠 가장자리를 부드럽게 (연기처럼), 새로 생긴 쪽 끝도 옅게
       this.pts = [];                         // { x, y, z, a(진하기), t(남긴 시각) }
       const n = this.max * 2;
       this.posArr = new Float32Array(n * 3);
@@ -1002,6 +1037,9 @@ const Fx = {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(this.posArr, 3));
       geo.setAttribute('aA', new THREE.BufferAttribute(this.aArr, 1));
+      const side = new Float32Array(n);
+      for (let i = 0; i < n; i++) side[i] = i % 2 ? 1 : -1;
+      geo.setAttribute('aS', new THREE.BufferAttribute(side, 1));
       const idx = [];
       for (let i = 0; i + 1 < this.max; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
       geo.setIndex(idx);
@@ -1010,11 +1048,12 @@ const Fx = {
       this.mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
         uniforms: { uCol: { value: new THREE.Vector3().fromArray(o.color || [0.95, 0.97, 1.0]) } },
         vertexShader:
-          'attribute float aA;\nvarying float vA;\n' +
-          'void main(){ vA = aA; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }\n',
+          'attribute float aA;\nattribute float aS;\nvarying float vA;\nvarying float vS;\n' +
+          'void main(){ vA = aA; vS = aS; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }\n',
         fragmentShader:
-          'uniform vec3 uCol;\nvarying float vA;\n' +
-          'void main(){ gl_FragColor = vec4(uCol, vA);' + World.GLSL_OUT + '}\n',
+          'uniform vec3 uCol;\nvarying float vA;\nvarying float vS;\n' +
+          'void main(){ float e = ' + (this.soft ? '1.0 - vS * vS' : '1.0') + ';\n' +
+          '  gl_FragColor = vec4(uCol, vA * e * e);' + World.GLSL_OUT + '}\n',
         transparent: true, depthWrite: false, side: THREE.DoubleSide
       }));
       this.mesh.frustumCulled = false;
@@ -1049,7 +1088,8 @@ const Fx = {
         P[i * 6 + 3] = p.x + sx; P[i * 6 + 4] = p.y + sy; P[i * 6 + 5] = p.z + sz;
         const cd = Math.sqrt(cx * cx + cy * cy + cz * cz);
         const near = Core.clamp((cd - this.nearFade[0]) / (this.nearFade[1] - this.nearFade[0]), 0, 1);   // 카메라 바로 옆을 지나는 부분은 투명하게
-        const a = p.a * this.alpha * (1 - age) * Math.min(1, i / 3) * near;    // 꼬리 끝과 첫 점은 부드럽게
+        let a = p.a * this.alpha * (1 - age) * Math.min(1, i / 3) * near;    // 꼬리 끝과 첫 점은 부드럽게
+        if (this.soft && i === n - 1) a *= 0.35;                                // 막 생긴 쪽(불꽃 바로 뒤)은 옅게
         A[i * 2] = a; A[i * 2 + 1] = a;
       }
       this.geo.attributes.position.needsUpdate = true;
@@ -1102,13 +1142,15 @@ const Fx = {
     spawn(o) {
       if (!this.free.length) return;
       const i = this.free.pop(), q = this.p[i];
-      q.alive = true; q.age = 0;
+      q.alive = true; q.age = 0; q.born = Main.simTime; q.fresh = true;    // 태어난 게임 시각 (첫 움직임을 그만큼만)
       q.x = o.x; q.y = o.y; q.z = o.z; q.vx = o.vx || 0; q.vy = o.vy || 0; q.vz = o.vz || 0;
       q.life = o.life; q.s0 = o.s0; q.s1 = o.s1; q.c0 = o.c0; q.c1 = o.c1 || o.c0; q.c2 = o.c2 || q.c1;
       q.drag = o.drag || 0; q.grav = o.grav || 0; q.rise = o.rise || 0;
     }
 
-    update(dt) {
+    // 효과는 화면 프레임마다 움직이고 게임 계산은 그 사이 여러 번 돈다. 그 사이 태어난 점은 첫 프레임에 태어난 뒤 시간만큼만 움직인다
+    // (안 그러면 빠른 미사일 불꽃이 한 프레임치를 더 날아가 미사일보다 앞에 보인다)
+    update(dt, now) {
       // 살아 있는 점이 없으면 계산도 GPU 업로드도 하지 않는다 (마지막 점이 사라진 프레임에만 한 번 지운다)
       const live = this.max - this.free.length;
       if (!live && !this.dirty) return;
@@ -1117,11 +1159,13 @@ const Fx = {
       for (let i = 0; i < this.max; i++) {
         const q = this.p[i];
         if (!q.alive) { C[i * 4 + 3] = 0; continue; }
-        q.age += dt;
+        let d = dt;
+        if (q.fresh) { q.fresh = false; d = Math.min(dt, Math.max(0, now - q.born)); }
+        q.age += d;
         if (q.age >= q.life || q.y < -2) { q.alive = false; this.free.push(i); C[i * 4 + 3] = 0; continue; }
-        const k = Math.exp(-q.drag * dt);
-        q.vx *= k; q.vy = q.vy * k + (q.rise - q.grav) * dt; q.vz *= k;
-        q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt;
+        const k = Math.exp(-q.drag * d);
+        q.vx *= k; q.vy = q.vy * k + (q.rise - q.grav) * d; q.vz *= k;
+        q.x += q.vx * d; q.y += q.vy * d; q.z += q.vz * d;
         const t = q.age / q.life;
         P[i * 3] = q.x; P[i * 3 + 1] = q.y; P[i * 3 + 2] = q.z;
         S[i] = q.s0 + (q.s1 - q.s0) * Math.sqrt(t);
@@ -1313,7 +1357,7 @@ const Fx = {
     // 점 크기 환산: 화면 높이(px) ÷ (2·tan(시야각/2)) → 1m가 1m 거리에서 몇 px인지
     const c = World.camera, h = World.renderer.domElement.height;
     const scale = h / (2 * Math.tan(c.fov * Core.DEG / 2));
-    for (const k in Fx.pools) { Fx.pools[k].mat.uniforms.uScale.value = scale; Fx.pools[k].update(dt); }
+    for (const k in Fx.pools) { Fx.pools[k].mat.uniforms.uScale.value = scale; Fx.pools[k].update(dt, t); }
   }
 };
 /* ==========================================================================
@@ -1328,10 +1372,15 @@ const Jet = {
   // 기본 스킨(스텔스 택티컬 그레이)의 영역별 색 (sRGB 16진수)
   PALETTE: ['#5d6369', '#50565c', '#1d2024', '#7d7873', '#d8d6d0', '#3b3e42'],
   // 미사일 종류: len 길이, r 반지름, mid 가운데 날개 유무
+  // (성능 수치는 CONFIG.missiles. 여기는 모양만)
   MISSILES: {
-    sr: { len: 2.9, r: 0.064, mid: false },     // 단거리 적외선
-    mr: { len: 3.65, r: 0.089, mid: true }      // 중거리 레이더
+    sr: { len: 2.9, r: 0.064, mid: false },     // 단거리 (적외선 느낌)
+    mr: { len: 3.65, r: 0.089, mid: true },     // 중거리 (레이더 느낌)
+    as: { len: 3.85, r: 0.17, mid: true },      // 대함 (바다 위를 낮게 나는 아음속)
+    hs: { len: 4.2, r: 0.21, w: 0.31, stealth: true },   // 대형 대함: 각진 스텔스 몸통 (외부 파일론 전용)
+    tlam: { len: 5.6, r: 0.26, mid: true }      // 토마호크 느낌 (아군 함정이 쏘는 지원 사격. 슬롯에는 달지 않는다)
   },
+  EXT_LOADOUT: ['hs', 'as', 'mr', 'sr'],   // 외부 파일론 한쪽 날개 안→밖 기본 장착 (Phase 5 로드아웃에서 바꾼다)
   BAY: { openTime: 0.35, pushTime: 0.22, pushDist: 0.9, holdTime: 0.25 },
   // 엔진 화염: 색은 선형 RGB [안쪽 심, 가운데, 노즐 쪽 푸른 기운], 길이(m)는 보통 출력·애프터버너
   // (스킨마다 화염 색이 달라지도록 Phase 5에서 바꿔 끼운다)
@@ -1604,6 +1653,7 @@ const Jet = {
   /* ---------- 미사일 ---------- */
   // 미사일 모양 (기수 -Z). 종류별로 한 번 만들어 두고 같이 쓴다
   missileGeo: function (kind, palette) {
+    if (Jet.MISSILES[kind].stealth) return Jet.stealthMissileGeo(kind, palette);
     const M = Jet.MISSILES[kind], b = new Jet.Builder(), L = M.len, r = M.r;
     const rot = new THREE.Matrix4().makeRotationX(-Math.PI / 2);
     const at = (z) => rot.clone().setPosition(0, 0, z);
@@ -1628,6 +1678,28 @@ const Jet = {
     return geo;
   },
 
+  // 각진 스텔스 미사일: 납작한 육각 단면, 끌처럼 뾰족한 머리, 등에 접힌 날개, 꼬리 날개 3장
+  stealthMissileGeo: function (kind, palette) {
+    const M = Jet.MISSILES[kind], b = new Jet.Builder(), L = M.len, h = M.r, w = M.w;
+    const ring = (z, k, ky) => ({
+      p: [[-w * 0.45 * k, h * ky, z], [w * 0.45 * k, h * ky, z], [w * k, 0, z], [w * 0.7 * k, -h * 0.9 * ky, z], [-w * 0.7 * k, -h * 0.9 * ky, z], [-w * k, 0, z]],
+      c: [0, 0, z]
+    });
+    b.loft([ring(-L / 2, 0.06, 0.15), ring(-L / 2 + 0.55, 0.75, 0.55), ring(-L / 2 + 1.2, 1, 1), ring(L / 2 - 0.25, 1, 1), ring(L / 2, 0.85, 0.8)], 4, 5, 5);
+    // 접힌 주날개 (등 위 얇은 판)
+    b.box(-w * 0.35, w * 0.35, h + 0.005, h + 0.035, -0.3, 1.1, 5);
+    // 꼬리: 위쪽 수직 날개 + 옆으로 아래로 기운 날개 2장
+    b.quad([0, h, L / 2 - 0.7], [0, h + 0.34, L / 2 - 0.15], [0, h + 0.34, L / 2], [0, h, L / 2], 5, [1, 0, L / 2]);
+    b.quad([0, h, L / 2 - 0.7], [0, h + 0.34, L / 2 - 0.15], [0, h + 0.34, L / 2], [0, h, L / 2], 5, [-1, 0, L / 2]);
+    for (let sx = -1; sx <= 1; sx += 2) {
+      const a = [sx * w, 0, L / 2 - 0.6], bb = [sx * (w + 0.3), -0.16, L / 2 - 0.1], c = [sx * (w + 0.3), -0.16, L / 2], d = [sx * w, 0, L / 2];
+      b.quad(a, bb, c, d, 5, [0, 1, L / 2]); b.quad(a, bb, c, d, 5, [0, -1, L / 2]);
+    }
+    const geo = b.build(palette);
+    geo.userData.kind = kind;
+    return geo;
+  },
+
   /* ---------- 전투기 한 대 만들기 ---------- */
   sharedMat: null,
   missileGeos: null,
@@ -1636,7 +1708,7 @@ const Jet = {
     opts = opts || {};
     const palette = opts.palette || Jet.PALETTE;
     if (!Jet.sharedMat) Jet.sharedMat = Jet.mat();
-    if (!Jet.missileGeos) Jet.missileGeos = { sr: Jet.missileGeo('sr', palette), mr: Jet.missileGeo('mr', palette) };
+    if (!Jet.missileGeos) { Jet.missileGeos = {}; for (const k in Jet.MISSILES) Jet.missileGeos[k] = Jet.missileGeo(k, palette); }
 
     const jet = { root: new THREE.Group(), slots: [], bays: {}, seq: [], palette: palette };
 
@@ -1669,10 +1741,10 @@ const Jet = {
       jet.bays[k] = { doors: doors, open: 0, maxDeg: g.maxDeg };
     }
 
-    // 무장 슬롯 0~7: 외부 파일론 (오른쪽 안→밖 0~3, 왼쪽 안→밖 4~7). 안쪽 2개는 중거리, 바깥 2개는 단거리
+    // 무장 슬롯 0~7: 외부 파일론 (오른쪽 안→밖 0~3, 왼쪽 안→밖 4~7). 안→밖: 대형 대함, 대함, 중거리, 단거리
     for (let i = 0; i < pylons.length; i++) {
-      const p = pylons[i];
-      Jet.addSlot(jet, { kind: 'ext', bay: null, type: p.rank < 2 ? 'mr' : 'sr', x: p.x, y: p.yTop - 0.26 - Jet.MISSILES[p.rank < 2 ? 'mr' : 'sr'].r - 0.03, z: p.z + 0.15 });
+      const p = pylons[i], type = Jet.EXT_LOADOUT[p.rank];
+      Jet.addSlot(jet, { kind: 'ext', bay: null, type: type, x: p.x, y: p.yTop - 0.26 - Jet.MISSILES[type].r - 0.03, z: p.z + 0.15 });
     }
     // 슬롯 8~11: 가운데 무장창 중거리 4발, 12~13: 앞쪽 좌우 무장창 단거리 1발씩
     const bx = [0.68, 0.24, -0.24, -0.68];
@@ -2291,11 +2363,17 @@ const Flight = {
   }
 };
 /* ==========================================================================
- * 무기(Wep): 20mm 기관총 (미사일·락온·플레어는 Phase 2-3, 2-6에서 여기에 더한다)
+ * 무기(Wep): 20mm 기관총, 자동 락온·미사일 4종·근접 신관, 토마호크 지원 사격 (플레어는 Phase 2-6)
  * - 좌우 날개 뿌리 앞쪽 총구에서 번갈아 쏜다. 두 탄줄은 기수 방향 converge(m)에서 만난다
  * - 탄 무제한. 계속 쏘면 열이 차서 heatTime초 뒤 과열 → lockTime초 동안 못 쏜다. 손을 떼면 식는다
  * - 탄은 기체 속도 + 탄속으로 날아가고 중력으로 떨어진다. 한 계산마다 지나간 선분으로 표적을 맞춘다
  * - 리드 조준원: 가까운 표적의 '지금 쏘면 맞는 방향'. 기수 표시(W)를 여기에 맞추고 쏘면 맞는다
+ * - 자동 락온: 기수 둘레 락온 원 안에 표적이 lockTime 동안 머물면 LOCK (누를 필요 없음). 표적이 원 가장자리
+ *   근처에 오면 원이 표적 쪽으로 미끄러져 붙는다(시커 언케이지). 표적 종류·거리로 미사일을 고른다
+ * - 미사일: 비례항법(시선이 도는 빠르기에 비례해 꺾는다)으로 앞질러 날아간다. 대함 미사일은 바다 위를 낮게
+ * - 근접 신관: 표적 옆을 스쳐 지나가는 순간(가장 가까워진 순간) 저절로 터진다. 피해는 직접 맞을 때의 60%
+ *   신관은 누구 미사일이든 가리지 않아서, 내 기체 옆에서 터지면 나도 60%를 받는다 (적 미사일은 Phase 3)
+ * - 토마호크(V): LOCK한 배에 아군 함정이 수평선 너머에서 쏜다. 해면을 따라 오다가 솟아올라 내리꽂는다
  * ========================================================================== */
 const Wep = {
   bullets: [],           // 탄 풀 { alive, p, v, prev, age, tracer }
@@ -2309,6 +2387,17 @@ const Wep = {
   wasDown: false,
   lead: { on: false, t: null, dir: new THREE.Vector3(), dist: 0, tof: 0 },
   streaks: null,
+  // ---- 미사일 ----
+  flying: [],            // 날아가는 미사일
+  seek: { t: null, type: null, dir: new THREE.Vector3(0, 0, -1), prog: 0, locked: false, noWpn: false },
+  refireT: 0,            // 다음 미사일까지 남은 시간
+  supCool: 0,            // 토마호크 쿨다운 남은 시간
+  supMsg: 0, supWhy: '', // 토마호크를 못 쓸 때 안내 (남은 시간, 이유)
+  dryT: 0,               // LOCK 없이 우클릭했을 때 잠깐 안내
+  lastSide: -1,          // 지난번에 쏜 날개 쪽 (다음엔 반대쪽부터)
+  trailPool: [],
+  booms: [],             // 최근 폭발 기록 (테스트·HUD용) { type, prox, kind, dmg }
+  _acc: new THREE.Vector3(), _w: new THREE.Vector3(), _h: new THREE.Vector3(), _o: new THREE.Vector3(), _zero: new THREE.Vector3(), _fwd0: new THREE.Vector3(0, 0, -1),
   _m: new THREE.Vector3(), _d: new THREE.Vector3(), _r: new THREE.Vector3(), _u: new THREE.Vector3(), _f: new THREE.Vector3(),
 
   init: function () {
@@ -2317,11 +2406,16 @@ const Wep = {
     Wep.streaks = new Fx.Streaks(Math.ceil(n / G.tracerEvery) + 4, [5.0, 1.9, 0.45]);
   },
 
-  // 다시 시작할 때: 열을 식히고 날아가던 탄을 지운다
+  // 다시 시작할 때: 열을 식히고 날아가던 탄을 지우고 락온을 푼다 (날아가던 미사일은 그대로 간다)
   reset: function () {
     Wep.heat = 0; Wep.lock = 0; Wep.acc = 0; Wep.firing = false; Wep.wasDown = false;
     for (let i = 0; i < Wep.bullets.length; i++) Wep.bullets[i].alive = false;
     Wep.lead.on = false; Wep.lead.t = null;
+    Wep.unlock(); Wep.refireT = 0; Wep.seek.dir.set(0, 0, -1);    // 다시 시작: 락온 원도 기수(처음 방향) 자리로
+    // 미사일: 날아가던 것은 치우고(연기 꼬리는 제 수명만큼 남는다), 토마호크 쿨다운도 처음부터
+    for (let i = 0; i < Wep.flying.length; i++) { const m = Wep.flying[i]; World.scene.remove(m.mesh); if (m.trail) m.trail.owner = null; }
+    Wep.flying.length = 0;
+    Wep.supCool = 0; Wep.supMsg = 0; Wep.dryT = 0;
   },
 
   // 한 번의 게임 계산: 쏘기 → 탄 이동·명중 → 리드 조준원
@@ -2346,6 +2440,284 @@ const Wep = {
     Wep.wasDown = down;
     Wep.move(dt);
     if (!p.dead) Wep.aim(p.fs); else Wep.lead.on = false;
+
+    // 미사일: 락온 → 발사(우클릭/R) → 토마호크(V) → 날아가는 미사일
+    Wep.refireT = Math.max(0, Wep.refireT - dt);
+    Wep.supCool = Math.max(0, Wep.supCool - dt);
+    Wep.supMsg = Math.max(0, Wep.supMsg - dt);
+    Wep.dryT = Math.max(0, Wep.dryT - dt);
+    if (!p.dead) Wep.seekStep(dt, p); else Wep.unlock();
+    if (Input.pressed.KeyR || Input.pressed.Mouse2) {
+      Input.pressed.KeyR = false; Input.pressed.Mouse2 = false;
+      if (!p.dead && !Wep.fireMissile(p)) Wep.dryT = 0.8;
+    }
+    if (Input.pressed.KeyV) { Input.pressed.KeyV = false; if (!p.dead) Wep.support(p); }
+    for (let i = Wep.flying.length - 1; i >= 0; i--) {
+      const m = Wep.flying[i];
+      Wep.flyMissile(m, dt);
+      if (!m.alive) Wep.flying.splice(i, 1);
+    }
+  },
+
+  /* ================= 미사일 ================= */
+  // 종류 k의 쏠 수 있는 미사일 수
+  count: function (jet, k) {
+    let n = 0;
+    for (let i = 0; i < jet.slots.length; i++) { const s = jet.slots[i]; if (s.type === k && s.loaded && !s.busy) n++; }
+    return n;
+  },
+  // 표적 t(거리 dist)에 쓸 미사일: 고르는 순서대로 남아 있고 사거리 안인 첫 종류. 없으면 null
+  pick: function (jet, t, dist) {
+    const order = CONFIG.missilePick[t.kind];
+    for (let i = 0; i < order.length; i++) {
+      const k = order[i], R = CONFIG.missiles[k].range;
+      if (dist >= R[0] && dist <= R[1] && Wep.count(jet, k) > 0) return k;
+    }
+    return null;
+  },
+  // 표적 종류에 쓸 수 있는 미사일의 가장 먼 사거리 (이보다 멀면 락온 후보가 아니다)
+  maxRange: function (kind) {
+    const order = CONFIG.missilePick[kind];
+    let r = 0;
+    for (let i = 0; i < order.length; i++) r = Math.max(r, CONFIG.missiles[order[i]].range[1]);
+    return r;
+  },
+  unlock: function () { const S = Wep.seek; S.t = null; S.type = null; S.prog = 0; S.locked = false; S.noWpn = false; },
+
+  // 표적 t의 노리는 점까지: 기수와의 각(rad), 거리. Wep._r에 방향(단위 벡터)을 남긴다
+  _angTo: function (t, fs, fwd) {
+    const to = Targets.aimPoint(t, Wep._r).sub(fs.pos), d = to.length();
+    to.multiplyScalar(1 / Math.max(1e-6, d));
+    return { a: Math.acos(Core.clamp(to.dot(fwd), -1, 1)), d: d };
+  },
+
+  /* 자동 락온 (계산마다)
+   * 따라가는 표적이 있으면: 원이 표적 쪽으로 미끄러지고, 원이 표적에 닿아 있는 동안 락온이 찬다
+   *   표적이 죽거나, 사거리 밖이거나, 기수에서 원 크기의 lose배보다 벌어지면 풀린다. 쓸 미사일이 바뀌면 다시 잡는다
+   * 없으면: 원 가장자리(edge배) 안에서 원 크기 대비 기수에 가장 가까운 표적을 새로 잡는다 */
+  seekStep: function (dt, p) {
+    const S = Wep.seek, L = CONFIG.lock, fs = p.fs, D = Core.DEG;
+    const fwd = Wep._f.set(0, 0, -1).applyQuaternion(fs.q);
+    if (S.t) {
+      let ok = S.t.alive;
+      if (ok) {
+        const g = Wep._angTo(S.t, fs, fwd), type = Wep.pick(p.jet, S.t, g.d);
+        const cone = (type ? CONFIG.missiles[type].cone : L.idleCone) * D;
+        if (g.a > cone * L.lose || g.d > Wep.maxRange(S.t.kind)) ok = false;
+        else {
+          if (type !== S.type) { S.type = type; S.prog = 0; S.locked = false; }
+          S.dir.lerp(Wep._r, 1 - Math.exp(-L.slew * dt)).normalize();
+          const off = Math.acos(Core.clamp(S.dir.dot(Wep._r), -1, 1));
+          S.noWpn = !type;
+          if (type && off < cone * 0.5) S.prog = Math.min(1, S.prog + dt / CONFIG.missiles[type].lockTime);
+          S.locked = !!type && S.prog >= 1;
+        }
+      }
+      if (!ok) Wep.unlock();
+    }
+    if (!S.t) {
+      let best = null, bestK = L.edge, bestType = null;
+      for (let i = 0; i < Targets.list.length; i++) {
+        const t = Targets.list[i];
+        if (!t.alive) continue;
+        const g = Wep._angTo(t, fs, fwd);
+        if (g.d > Wep.maxRange(t.kind)) continue;
+        const type = Wep.pick(p.jet, t, g.d), k = g.a / ((type ? CONFIG.missiles[type].cone : L.idleCone) * D);
+        if (k < bestK) { bestK = k; best = t; bestType = type; }
+      }
+      if (best) { S.t = best; S.type = bestType; S.prog = 0; S.locked = false; S.noWpn = !bestType; }
+      else S.dir.lerp(fwd, 1 - Math.exp(-L.slew * 2 * dt)).normalize();      // 표적이 없으면 기수로 돌아온다
+    }
+  },
+
+  // 우클릭/R: LOCK한 표적에 고른 미사일을 쏜다. 외부 파일론 먼저, 지난번과 반대쪽 날개 먼저
+  fireMissile: function (p) {
+    const S = Wep.seek;
+    if (!S.locked || !S.type || Wep.refireT > 0) return false;
+    let best = null, bestK = 9;
+    for (let i = 0; i < p.jet.slots.length; i++) {
+      const s = p.jet.slots[i];
+      if (s.type !== S.type || !s.loaded || s.busy) continue;
+      const k = (s.kind === 'ext' ? 0 : 2) + (Math.sign(s.home.x) === Wep.lastSide ? 1 : 0);
+      if (k < bestK) { bestK = k; best = s; }
+    }
+    if (!best) return false;
+    const type = S.type, target = S.t;
+    Wep.lastSide = Math.sign(best.home.x);
+    Wep.refireT = CONFIG.lock.refire;
+    Jet.release(p.jet, best.i, function (jet, s) { Wep.fromSlot(p, s, type, target); });
+    return true;
+  },
+
+  // 슬롯에서 떨어져 나온 미사일: 그 자리·기체 속도에서 아래로 살짝 밀려난 채 시작한다 (잠깐 뒤 점화)
+  fromSlot: function (p, s, type, target) {
+    const fs = p.fs, pos = Wep._o.copy(s.mesh.position).applyQuaternion(fs.q).add(fs.pos);
+    const down = Wep._h.set(0, -1, 0).applyQuaternion(fs.q);
+    const vel = Wep._w.copy(fs.vel).addScaledVector(down, s.kind === 'ext' ? 4 : 7);
+    return Wep.launch(type, pos, vel, fs.q, target, { owner: 'player', drop: s.kind === 'ext' ? 0.3 : 0.2 });
+  },
+
+  /* 미사일 하나를 띄운다 (내 슬롯·토마호크·나중에 적 AI가 같이 쓴다)
+   * target: 표적(Targets) 또는 Main.player, o: { owner: 'player'|'enemy'|'support', drop: 점화까지 떨어지는 시간, guide: false면 유도 안 함 } */
+  launch: function (type, pos, vel, q, target, o) {
+    o = o || {};
+    const C = CONFIG.missiles[type], mesh = new THREE.Mesh(Jet.missileGeos[type], Jet.sharedMat);
+    mesh.position.copy(pos); mesh.quaternion.copy(q);
+    World.scene.add(mesh);
+    const m = {
+      type: type, C: C, mesh: mesh, pos: pos.clone(), prev: pos.clone(), vel: vel.clone(), age: 0, alive: true,
+      target: target || null, aim: new THREE.Vector3(), lost: 0, owner: o.owner || 'player', drop: o.drop || 0, guide: o.guide !== false,
+      trail: Wep.getTrail(), step: 0, phase: 'cruise'
+    };
+    if (m.target) Wep.tPos(m.target, m.aim); else m.aim.copy(pos).addScaledVector(vel, 10);
+    Wep.flying.push(m);
+    return m;
+  },
+
+  // 표적 다루기: 연습 표적과 내 기체(Main.player)를 같은 방식으로
+  isPlayer: function (t) { return t === Main.player; },
+  tPos: function (t, out) { return Wep.isPlayer(t) ? out.copy(t.fs.pos) : Targets.aimPoint(t, out); },
+  tVel: function (t) { return Wep.isPlayer(t) ? t.fs.vel : t.vel; },
+  tAlive: function (t) { return Wep.isPlayer(t) ? !t.dead : t.alive; },
+  // 선분 a→b와 표적 겉면 사이 거리
+  tGap: function (t, a, b) {
+    if (Wep.isPlayer(t)) return Math.sqrt(Targets.segDist2(a, b, t.fs.pos, t.fs.pos)) - CONFIG.player.bodyR;
+    return Targets.gap(t, a, b);
+  },
+
+  // 연기 꼬리: 미리 만든 것을 돌려 쓴다 (미사일이 터져도 꼬리는 제 수명만큼 남았다가 사라진다)
+  getTrail: function () {
+    for (let i = 0; i < Wep.trailPool.length; i++) { const tr = Wep.trailPool[i]; if (!tr.owner && tr.pts.length === 0) { tr.owner = true; return tr; } }
+    if (Wep.trailPool.length >= 24) return null;
+    const tr = new Fx.Trail({ max: 96, life: 2.4, width: 0.7, spread: 9, alpha: 0.75, color: [0.9, 0.91, 0.93], nearFade: [3, 14], soft: true });
+    tr.owner = true;
+    Wep.trailPool.push(tr);
+    return tr;
+  },
+
+  /* 미사일 한 번의 계산
+   * 1) 분리 직후 drop초는 엔진 없이 떨어진다  2) 속도: 엔진 시간 동안 가속, 그 뒤 coast로 느려진다
+   * 3) 유도: 공대공은 3차원 비례항법 (a = nav × 시선 회전 × 미사일 속도) + 중력 보정
+   *    바다 위를 나는 미사일은 옆으로만 비례항법, 위아래는 높이 맞추기. 가까워지면 갑판으로 (토마호크는 솟았다가 내리꽂는다)
+   * 4) 신관: 직접 맞음 / 스쳐 지나가는 순간 근접 폭발 / 다른 표적에 부딪힘 / 바다 / 수명 끝 */
+  flyMissile: function (m, dt) {
+    const C = m.C, G = Flight.G;
+    m.age += dt; m.step++;
+    m.prev.copy(m.pos);
+    if (m.age < m.drop) {
+      m.vel.y -= G * dt;
+      m.pos.addScaledVector(m.vel, dt);
+      m.mesh.position.copy(m.pos);
+      return;
+    }
+    const tm = m.age - m.drop, motor = tm < C.burn;
+    let spd = m.vel.length();
+    spd = motor ? Math.min(Math.max(spd, C.speed * 0.25) + C.accel * dt, Math.max(C.speed, spd - 30 * dt)) : Math.max(0, spd - C.coast * dt);
+    const live = m.target && Wep.tAlive(m.target);
+    if (live) Wep.tPos(m.target, m.aim); else m.lost += dt;
+    const a = Wep._acc.set(0, 0, 0);
+    if (m.guide) {
+      const tv = live ? Wep.tVel(m.target) : Wep._zero;
+      const r = Wep._r.copy(m.aim).sub(m.pos), vrel = Wep._u.copy(tv).sub(m.vel);
+      const hd = Math.hypot(r.x, r.z);
+      if (C.skim && m.phase !== 'dive') {
+        // 옆: 수평면 비례항법
+        r.y = 0; vrel.y = 0;
+        const vh = Wep._h.set(m.vel.x, 0, m.vel.z);
+        const om = Wep._w.crossVectors(r, vrel).multiplyScalar(1 / Math.max(1, r.lengthSq()));
+        a.crossVectors(om, vh).multiplyScalar(C.nav);
+        // 위아래: 바다 위 skim m → (토마호크) 솟아오르기 → 내리꽂기 / (대함) 가까우면 갑판 높이로
+        let alt = C.skim;
+        if (C.popup) {
+          if (hd < C.dive && live) m.phase = 'dive';
+          else if (hd < C.popup) alt = C.popAlt;
+        } else if (hd < 700) alt = m.aim.y;
+        const vyWant = Core.clamp(0.7 * (alt - m.pos.y), -90, 45);
+        a.y = 2.5 * (vyWant - m.vel.y) + G;
+      }
+      if (!C.skim || m.phase === 'dive') {
+        const om = Wep._w.crossVectors(r, vrel).multiplyScalar(1 / Math.max(1, r.lengthSq()));
+        a.crossVectors(om, m.vel).multiplyScalar(C.nav);
+        // 표적이 옆·뒤에 있으면(쏜 직후 등) 시선 회전만으로는 늦으니 표적 쪽으로 직접 돈다
+        const vd = Wep._h.copy(m.vel).normalize(), rd = Wep._o.copy(r).normalize(), c = vd.dot(rd);
+        if (c < 0.85) a.addScaledVector(rd.addScaledVector(vd, -c), spd * 3);
+        a.y += G;
+      }
+      // 진행 방향 성분은 빼고(속도는 위에서 정한다), 꺾는 힘은 maxG까지
+      const vd = Wep._h.copy(m.vel).normalize();
+      a.addScaledVector(vd, -a.dot(vd));
+      const lim = C.maxG * G;
+      if (a.lengthSq() > lim * lim) a.setLength(lim);
+    }
+    m.vel.addScaledVector(a, dt);
+    m.vel.y -= G * dt;
+    m.vel.setLength(Math.max(1, spd));
+    m.pos.addScaledVector(m.vel, dt);
+    // 모양·불꽃·연기
+    m.mesh.position.copy(m.pos);
+    m.mesh.quaternion.setFromUnitVectors(Wep._fwd0, Wep._h.copy(m.vel).normalize());
+    const tail = Wep._o.copy(m.pos).addScaledVector(Wep._h, -Jet.MISSILES[m.type].len * 0.5);
+    if (motor) Fx.pools.fire.spawn({ x: tail.x, y: tail.y, z: tail.z, vx: m.vel.x * 0.9, vy: m.vel.y * 0.9, vz: m.vel.z * 0.9, life: 0.05,
+      s0: C.skim ? 0.5 : 1.0, s1: 0.3, c0: [5, 3.6, 1.6, 1], c1: [3.5, 1.4, 0.3, 0.8], c2: [1, 0.3, 0.05, 0] });
+    if (m.trail && m.step % 3 === 0) m.trail.push(tail, motor ? (C.skim ? 0.22 : 1) : 0, Main.simTime);
+
+    // 신관
+    const armed = m.age > CONFIG.lock.arm;
+    if (armed && live && Wep.fuze(m, m.target)) return;
+    const pl = Main.player;
+    if (armed && m.owner === 'enemy' && pl && !pl.dead && m.target !== pl && Wep.fuze(m, pl)) return;
+    if (armed) { const o = Targets.hit(m.prev, m.pos, 0.5); if (o && o !== m.target) { Wep.detonate(m, o, 1); return; } }
+    if (m.pos.y < 0.3) { Wep.detonate(m, null, 0); return; }
+    const slow = !C.skim && !motor && spd < 150;
+    if (m.age > C.life || slow || m.lost > 2 || (!live && m.target && m.aim.distanceTo(m.pos) < 40)) Wep.detonate(m, null, 0);
+  },
+
+  /* 신관 하나: 이번에 지나간 선분과 표적 겉면의 가장 가까운 거리 g
+   *  g ≤ 0.5m → 직접 맞음 (피해 100%)
+   *  g < fuze 이고 끝점이 그보다 멀다 = 이번 계산 안에서 가장 가까운 순간을 지났다 → 근접 폭발 (60%)
+   *  (계속 다가가는 중이면 아직 터지지 않는다. 그대로 맞으면 100%) */
+  fuze: function (m, t) {
+    const g = Wep.tGap(t, m.prev, m.pos);
+    if (g <= 0.5) { Wep.detonate(m, t, 1); return true; }
+    if (g < m.C.fuze && Wep.tGap(t, m.pos, m.pos) > g + 0.05) { Wep.detonate(m, t, CONFIG.proxMul); return true; }
+    return false;
+  },
+
+  // 터진다: 폭발 효과, 맞은 표적에 피해. 내 기체가 신관 반경 안에 있으면 나도 60%를 받는다
+  detonate: function (m, victim, mul) {
+    m.alive = false;
+    World.scene.remove(m.mesh);
+    if (m.trail) m.trail.owner = null;
+    Fx.explode(m.pos, m.vel, m.C.blast);
+    let dmg = 0;
+    if (victim) {
+      dmg = m.C.dmg * mul;
+      if (Wep.isPlayer(victim)) Main.hurt(dmg, m.pos);
+      else { victim.flash = 0.3; Targets.damage(victim, dmg, m.pos); }
+    }
+    const pl = Main.player;
+    if (pl && !pl.dead && victim !== pl && pl.fs.pos.distanceTo(m.pos) - CONFIG.player.bodyR < m.C.fuze) Main.hurt(m.C.dmg * CONFIG.proxMul, m.pos);
+    Wep.booms.push({ type: m.type, prox: !!victim && mul < 1, kind: victim ? (Wep.isPlayer(victim) ? 'player' : victim.kind) : null, dmg: dmg, t: Main.simTime });
+    if (Wep.booms.length > 20) Wep.booms.shift();
+  },
+
+  // V: 토마호크 지원 사격. LOCK한 배에만, 쿨다운 support.cooldown초
+  // 내 뒤쪽 비스듬히, 표적에서 dist(m) 떨어진 수평선 너머 바다 위에서 출발한다
+  support: function (p) {
+    const S = Wep.seek, SP = CONFIG.support, C = CONFIG.missiles.tlam;
+    if (Wep.supCool > 0) { Wep.supMsg = 1.5; Wep.supWhy = 'WAIT'; return false; }
+    if (!S.locked || !S.t || S.t.kind === 'air') { Wep.supMsg = 1.5; Wep.supWhy = 'LOCK SHIP'; return false; }
+    const t = S.t, from = Wep._d.copy(p.fs.pos).sub(t.pos);
+    from.y = 0;
+    if (from.lengthSq() < 1) from.set(0, 0, 1);
+    from.normalize().applyAxisAngle(Wep._o.set(0, 1, 0), 0.45);
+    const pos = Wep._m.copy(t.pos).addScaledVector(from, SP.dist);
+    pos.y = C.skim;
+    const vel = Wep._w.copy(from).multiplyScalar(-C.speed);
+    const q = new THREE.Quaternion().setFromUnitVectors(Wep._fwd0, Wep._h.copy(from).negate());
+    Wep.launch('tlam', pos, vel, q, t, { owner: 'support' });
+    Wep.supCool = SP.cooldown;
+    return true;
   },
 
   // 탄 한 발: 총구 → 수렴점 방향 + 흩어짐. 속도는 기체 속도 + 탄속
@@ -2732,6 +3104,22 @@ const Targets = {
     return null;
   },
 
+  // 선분 a→b와 표적 t 겉면 사이의 가장 가까운 거리 (m, 겉면 안이면 0 이하). 미사일 신관이 쓴다
+  gap: function (t, a, b) {
+    let best = 1e9;
+    for (let k = 0; k < t.caps.length; k++) {
+      const c = t.caps[k];
+      Targets.local(t, c.a[0], c.a[1], c.a[2], Targets._q0);
+      Targets.local(t, c.b[0], c.b[1], c.b[2], Targets._q1);
+      best = Math.min(best, Math.sqrt(Targets.segDist2(a, b, Targets._q0, Targets._q1)) - c.r);
+    }
+    return best;
+  },
+
+  // 미사일이 노리는 점 (배는 갑판 위 가운데쯤)
+  AIM: { air: [0, 0, 0], ship: [0, 6, 4], big: [0, 9, 0] },
+  aimPoint: function (t, out) { const a = Targets.AIM[t.kind]; return Targets.local(t, a[0], a[1], a[2], out); },
+
   // 피해를 준다. 체력이 0이 되면 폭발. 격추했으면 true
   damage: function (t, amount, at) {
     if (!t.alive) return false;
@@ -2809,6 +3197,8 @@ const Radar = {
  * - 경고: PULL UP, STALL, OVERHEAT / 높은 G에서 블랙아웃, 마이너스 G에서 레드아웃
  * - 표적: 화면 안이면 상자(이름·거리), 화면 밖이면 가장자리 화살표, 레이더에 점, 오른쪽 위에 무리·남은 표적
  * - 기관총: 리드 조준원(기수 표시를 여기에 맞추고 쏜다), 왼쪽 아래 GUN 열 게이지, 과열 경고
+ * - 미사일: 락온 원(표적에 미끄러져 붙음, 락온 진행 호, LOCK이면 빨강), 쓸 미사일·남은 수, NO WPN, 토마호크 상태·도착 시간
+ * - 내 기체 체력(HULL), 맞으면 화면이 붉게 번쩍인다
  * 방향이 있는 표시는 '월드 방향 → 카메라로 투영'해서 그리므로 3인칭·콕핏 어디서나 맞는 자리에 온다
  * ========================================================================== */
 const Hud = {
@@ -2880,6 +3270,7 @@ const Hud = {
     ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowOffsetX = 1; ctx.shadowOffsetY = 1; ctx.shadowBlur = 0;
     ctx.strokeStyle = C.color; ctx.fillStyle = C.color; ctx.lineWidth = 1.5 * s;
 
+    if (p.hurtT > 0) { ctx.fillStyle = 'rgba(255,40,30,' + (0.35 * p.hurtT / 0.6).toFixed(3) + ')'; ctx.fillRect(0, 0, W, H); ctx.fillStyle = C.color; }
     if (p.dead) {
       const left = Math.max(0, CONFIG.crash.respawn - p.deadT);
       ctx.textAlign = 'center'; ctx.fillStyle = C.warn;
@@ -2896,6 +3287,7 @@ const Hud = {
     Hud.targets();
     Hud.markers(p, fwd);
     Hud.gun();
+    Hud.lock(p);
     Hud.compass(fwd);
     Hud.tapes(fs);
     Hud.engine(p);
@@ -2950,7 +3342,20 @@ const Hud = {
     // 오른쪽 위: 무리 번호와 남은 표적
     Hud.font(13); ctx.textAlign = 'right';
     ctx.fillText('WAVE ' + Targets.wave + '   TGT ' + left + '   KILLS ' + Targets.kills, W - 26 * s, 34 * s);
-    if (Targets.nextWaveT > 0) { Hud.font(12); ctx.fillText('NEXT WAVE ' + Math.ceil(Targets.nextWaveT), W - 26 * s, 52 * s); }
+    let ty = 52 * s;
+    Hud.font(12);
+    if (Targets.nextWaveT > 0) { ctx.fillText('NEXT WAVE ' + Math.ceil(Targets.nextWaveT), W - 26 * s, ty); ty += 17 * s; }
+    // 토마호크: 쿨다운과 날아오는 중인 미사일의 도착까지 남은 시간
+    ctx.fillStyle = Wep.supCool > 0 ? C.caution : C.color;
+    ctx.fillText(Wep.supCool > 0 ? 'SUPPORT ' + Math.ceil(Wep.supCool) + 's' : 'SUPPORT READY [V]', W - 26 * s, ty); ty += 17 * s;
+    ctx.fillStyle = C.color;
+    for (let i = 0; i < Wep.flying.length; i++) {
+      const m = Wep.flying[i];
+      if (m.type !== 'tlam') continue;
+      const eta = m.target && Wep.tAlive(m.target) ? m.pos.distanceTo(m.aim) / m.C.speed : 0;
+      ctx.fillText('TLAM INBOUND ' + Math.ceil(eta) + 's', W - 26 * s, ty); ty += 17 * s;
+      if (Hud.projPt(m.pos, pt)) { ctx.beginPath(); ctx.arc(pt.x, pt.y, 5 * s, 0, Math.PI * 2); ctx.stroke(); ctx.textAlign = 'left'; ctx.fillText('TLAM', pt.x + 8 * s, pt.y + 4 * s); ctx.textAlign = 'right'; }
+    }
   },
 
   /* ---------- 피치 래더 ---------- */
@@ -3036,6 +3441,44 @@ const Hud = {
     ctx.fillText('GUN ' + Math.round(L.dist), x + r + 8 * s, y + 4 * s);
   },
 
+  /* ---------- 락온 원 ----------
+   * 기수 둘레(표적을 잡으면 표적 쪽으로 미끄러진 자리)에 그때 쓸 미사일의 락온 원 크기로 그린다
+   * 표적이 없으면 점선, 잡는 중이면 바깥 호가 차오르고, LOCK이면 빨갛게. 맞는 미사일이 없으면 노랗게 NO WPN */
+  lock: function (p) {
+    const S = Wep.seek, ctx = Hud.ctx, s = Hud.s, C = CONFIG.hud, P = Hud._p, cam = World.camera;
+    if (!Hud.proj(S.dir, P[5])) return;
+    const M = S.type ? CONFIG.missiles[S.type] : null, cone = (M ? M.cone : CONFIG.lock.idleCone) * Core.DEG;
+    const R = Math.tan(cone) / Math.tan(cam.fov * Core.DEG / 2) * Hud.H / 2;
+    const x = P[5].x, y = P[5].y, blink = Math.floor(Main.simTime * 6) % 2 === 0;
+    const col = S.locked ? C.warn : S.noWpn ? C.caution : C.color;
+    ctx.save();
+    ctx.strokeStyle = col; ctx.fillStyle = col;
+    if (!S.t) { ctx.globalAlpha = 0.35; ctx.setLineDash([6 * s, 6 * s]); }
+    ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+    if (S.t && M && !S.locked) {
+      ctx.lineWidth = 3 * s;
+      ctx.beginPath(); ctx.arc(x, y, R + 5 * s, -Math.PI / 2, -Math.PI / 2 + S.prog * Math.PI * 2); ctx.stroke();
+      ctx.lineWidth = 1.5 * s;
+    }
+    // 잡은 표적에 마름모 (LOCK이면 두껍게)
+    if (S.t && Hud.projPt(Targets.aimPoint(S.t, Hud._b), P[4])) {
+      const d = (S.locked ? 13 : 10) * s;
+      ctx.lineWidth = (S.locked ? 2.5 : 1.5) * s;
+      ctx.beginPath(); ctx.moveTo(P[4].x, P[4].y - d); ctx.lineTo(P[4].x + d, P[4].y); ctx.lineTo(P[4].x, P[4].y + d); ctx.lineTo(P[4].x - d, P[4].y); ctx.closePath(); ctx.stroke();
+      ctx.lineWidth = 1.5 * s;
+    }
+    Hud.font(12, 700); ctx.textAlign = 'center';
+    let txt = '';
+    if (S.locked) txt = (blink ? 'LOCK  ' : '      ') + M.name + ' ' + Wep.count(p.jet, S.type);
+    else if (S.noWpn) txt = 'NO WPN';
+    else if (S.t && M) txt = M.name + ' ' + Wep.count(p.jet, S.type);
+    if (Wep.dryT > 0 && !S.locked && !S.noWpn) { ctx.fillStyle = C.caution; txt = 'NO LOCK'; }
+    ctx.fillText(txt, x, y + R + 18 * s);
+    if (Wep.supMsg > 0) { ctx.fillStyle = C.caution; ctx.fillText(Wep.supWhy === 'WAIT' ? 'SUPPORT ' + Math.ceil(Wep.supCool) + 's' : 'SUPPORT: LOCK A SHIP', x, y + R + 34 * s); }
+    ctx.restore();
+  },
+
   /* ---------- 컴퍼스 (북쪽 = -Z) ---------- */
   compass: function (fwd) {
     const ctx = Hud.ctx, s = Hud.s, cx = Hud.W / 2, y = 38 * s, px = CONFIG.hud.compassPx * s, half = 34;
@@ -3118,7 +3561,7 @@ const Hud = {
   engine: function (p) {
     const ctx = Hud.ctx, s = Hud.s, C = CONFIG.hud, fs = p.fs;
     const x = 26 * s, w = 150 * s, h = 7 * s;
-    let y = Hud.H - 150 * s;
+    let y = Hud.H - 170 * s;
     const bar = (label, v, col, txt) => {
       Hud.font(12); ctx.textAlign = 'left'; ctx.fillStyle = col;
       ctx.fillText(label, x, y);
@@ -3128,6 +3571,8 @@ const Hud = {
       ctx.strokeStyle = col; ctx.strokeRect(x + 44 * s, y - h, w - 44 * s, h);
       y += 20 * s;
     };
+    const hp = p.hp / CONFIG.player.hp;
+    bar('HULL', hp, hp < 0.35 ? C.warn : hp < 0.7 ? C.caution : C.color, Math.round(p.hp) + '');
     bar('THR', fs.ab ? 1 : fs.throttle, C.color, fs.ab ? 'AB' : Math.round(fs.throttle * 100) + '%');
     const blink = Math.floor(Main.simTime * 3) % 2 === 0;
     bar('AB', fs.abGauge, fs.abGauge < 0.2 ? C.caution : '#8fdcff', Math.round(fs.abGauge * 100) + '%');
@@ -3271,6 +3716,7 @@ const Hud = {
  * - 마우스 직접 조종: 마우스가 조종간 (위아래 = 피치, 좌우 = 롤)
  * - W/S 스로틀 (0에서 S를 더 누르면 에어브레이크), A/D 롤, Q/E 요, Shift 애프터버너
  * - Space 특수 회피 기동: 느리면 코브라, 빠르면 배럴롤 / T 쿨비트(느릴 때 뒤로 한 바퀴) / C 시점 바꾸기 / 좌클릭 기관총
+ * - 우클릭·R 미사일 (락온은 자동) / V 토마호크 지원 사격
  * - Ctrl은 쓰지 않는다 (Ctrl+W가 탭을 닫는다)
  * ========================================================================== */
 const Input = {
@@ -3292,7 +3738,7 @@ const Input = {
   _qi: new THREE.Quaternion(), _l: new THREE.Vector3(), _u: new THREE.Vector3(), _r: new THREE.Vector3(),
 
   // 게임이 쓰는 키 (브라우저 기본 동작을 막는다)
-  USED: ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyC', 'Space', 'ShiftLeft', 'ShiftRight', 'Tab', CONFIG.maneuver.kulbitKey],
+  USED: ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyC', 'KeyR', 'KeyV', 'Space', 'ShiftLeft', 'ShiftRight', 'Tab', CONFIG.maneuver.kulbitKey],
   tooFast: 0,            // 빠를 때 쿨비트를 누르면 잠깐 'TOO FAST'를 띄우는 남은 시간
 
   init: function () {
@@ -3309,7 +3755,11 @@ const Input = {
     document.addEventListener('contextmenu', function (e) { e.preventDefault(); });   // 우클릭 메뉴 막기 (우클릭은 미사일)
     document.addEventListener('mousemove', function (e) { if (Input.locked) Input.mouse(e.movementX || 0, e.movementY || 0); });
     cv.addEventListener('mousedown', function () { if (!Input.locked) Input.lock(); });
-    document.addEventListener('mousedown', function (e) { if (Input.locked && e.button === 0) Input.fire = true; });
+    document.addEventListener('mousedown', function (e) {
+      if (!Input.locked) return;
+      if (e.button === 0) Input.fire = true;
+      if (e.button === 2) Input.pressed.Mouse2 = true;      // 우클릭: 미사일 (R과 같다)
+    });
     document.addEventListener('mouseup', function (e) { if (e.button === 0) Input.fire = false; });
     Core.$('menu').addEventListener('click', function () { Input.lock(); });
     Core.$('gfx-btn').addEventListener('click', function (e) {
@@ -3679,7 +4129,8 @@ const Main = {
     Main.player = {
       jet: jet, fs: null, inp: null,
       vapor: [new Fx.Trail({ life: 0.3 }), new Fx.Trail({ life: 0.3 })],   // 날개 끝 베이퍼 (오른쪽, 왼쪽). 금방 흩어진다
-      dead: false, deadT: 0, deadPos: new THREE.Vector3(), lastVel: new THREE.Vector3()
+      dead: false, deadT: 0, deadPos: new THREE.Vector3(), lastVel: new THREE.Vector3(),
+      hp: CONFIG.player.hp, hurtT: 0             // 체력, 맞은 뒤 화면이 붉게 번쩍이는 남은 시간
     };
     Main.respawn();
   },
@@ -3692,6 +4143,7 @@ const Main = {
     fs.thrust = CONFIG.flight.thrustMil * 0.8;
     p.fs = fs; p.inp = Flight.input();
     p.dead = false; p.deadT = 0;
+    p.hp = CONFIG.player.hp; p.hurtT = 0;
     p.jet.root.visible = true;
     Jet.reload(p.jet);                                  // 다시 시작하면 미사일도 다시 채운다
     Wep.reset();
@@ -3709,11 +4161,20 @@ const Main = {
     p.jet.root.visible = false;
   },
 
-  // 외부 파일론에 달린 미사일 수 (항력에 들어간다)
+  // 외부 파일론에 달린 미사일 양 (항력·레이더 반사에 들어간다). 큰 미사일일수록 store 배율만큼 더 센다
   countStores: function (jet) {
     let n = 0;
-    for (let i = 0; i < jet.slots.length; i++) if (jet.slots[i].kind === 'ext' && jet.slots[i].loaded) n++;
+    for (let i = 0; i < jet.slots.length; i++) { const s = jet.slots[i]; if (s.kind === 'ext' && s.loaded) n += CONFIG.missiles[s.type].store; }
     return n;
+  },
+
+  // 내 기체가 피해를 받는다 (미사일 직접·근접). 체력이 0이면 공중에서 폭발
+  hurt: function (dmg, at) {
+    const p = Main.player;
+    if (!p || p.dead || dmg <= 0) return;
+    p.hp = Math.max(0, p.hp - dmg);
+    p.hurtT = 0.6;
+    if (p.hp <= 0) Main.crash();
   },
 
   // 물리 상태를 모델·화염·베이퍼·카메라에 옮긴다 (그리기 직전, 프레임마다)
@@ -3736,6 +4197,7 @@ const Main = {
     const p = Main.player;
     if (!p) return;
     Hud.step(dt, p);
+    p.hurtT = Math.max(0, p.hurtT - dt);
     Targets.update(dt);
     Wep.step(dt, p);                                 // 기관총 (죽은 뒤에도 날아가던 탄은 계속 간다)
     if (p.dead) {

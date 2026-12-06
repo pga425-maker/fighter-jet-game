@@ -291,6 +291,22 @@ const Targets = {
     return null;
   },
 
+  // 선분 a→b와 표적 t 겉면 사이의 가장 가까운 거리 (m, 겉면 안이면 0 이하). 미사일 신관이 쓴다
+  gap: function (t, a, b) {
+    let best = 1e9;
+    for (let k = 0; k < t.caps.length; k++) {
+      const c = t.caps[k];
+      Targets.local(t, c.a[0], c.a[1], c.a[2], Targets._q0);
+      Targets.local(t, c.b[0], c.b[1], c.b[2], Targets._q1);
+      best = Math.min(best, Math.sqrt(Targets.segDist2(a, b, Targets._q0, Targets._q1)) - c.r);
+    }
+    return best;
+  },
+
+  // 미사일이 노리는 점 (배는 갑판 위 가운데쯤)
+  AIM: { air: [0, 0, 0], ship: [0, 6, 4], big: [0, 9, 0] },
+  aimPoint: function (t, out) { const a = Targets.AIM[t.kind]; return Targets.local(t, a[0], a[1], a[2], out); },
+
   // 피해를 준다. 체력이 0이 되면 폭발. 격추했으면 true
   damage: function (t, amount, at) {
     if (!t.alive) return false;

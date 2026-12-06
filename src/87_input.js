@@ -5,6 +5,7 @@
  * - 마우스 직접 조종: 마우스가 조종간 (위아래 = 피치, 좌우 = 롤)
  * - W/S 스로틀 (0에서 S를 더 누르면 에어브레이크), A/D 롤, Q/E 요, Shift 애프터버너
  * - Space 특수 회피 기동: 느리면 코브라, 빠르면 배럴롤 / T 쿨비트(느릴 때 뒤로 한 바퀴) / C 시점 바꾸기 / 좌클릭 기관총
+ * - 우클릭·R 미사일 (락온은 자동) / V 토마호크 지원 사격
  * - Ctrl은 쓰지 않는다 (Ctrl+W가 탭을 닫는다)
  * ========================================================================== */
 const Input = {
@@ -26,7 +27,7 @@ const Input = {
   _qi: new THREE.Quaternion(), _l: new THREE.Vector3(), _u: new THREE.Vector3(), _r: new THREE.Vector3(),
 
   // 게임이 쓰는 키 (브라우저 기본 동작을 막는다)
-  USED: ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyC', 'Space', 'ShiftLeft', 'ShiftRight', 'Tab', CONFIG.maneuver.kulbitKey],
+  USED: ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyC', 'KeyR', 'KeyV', 'Space', 'ShiftLeft', 'ShiftRight', 'Tab', CONFIG.maneuver.kulbitKey],
   tooFast: 0,            // 빠를 때 쿨비트를 누르면 잠깐 'TOO FAST'를 띄우는 남은 시간
 
   init: function () {
@@ -43,7 +44,11 @@ const Input = {
     document.addEventListener('contextmenu', function (e) { e.preventDefault(); });   // 우클릭 메뉴 막기 (우클릭은 미사일)
     document.addEventListener('mousemove', function (e) { if (Input.locked) Input.mouse(e.movementX || 0, e.movementY || 0); });
     cv.addEventListener('mousedown', function () { if (!Input.locked) Input.lock(); });
-    document.addEventListener('mousedown', function (e) { if (Input.locked && e.button === 0) Input.fire = true; });
+    document.addEventListener('mousedown', function (e) {
+      if (!Input.locked) return;
+      if (e.button === 0) Input.fire = true;
+      if (e.button === 2) Input.pressed.Mouse2 = true;      // 우클릭: 미사일 (R과 같다)
+    });
     document.addEventListener('mouseup', function (e) { if (e.button === 0) Input.fire = false; });
     Core.$('menu').addEventListener('click', function () { Input.lock(); });
     Core.$('gfx-btn').addEventListener('click', function (e) {

@@ -10,10 +10,15 @@ const Jet = {
   // 기본 스킨(스텔스 택티컬 그레이)의 영역별 색 (sRGB 16진수)
   PALETTE: ['#5d6369', '#50565c', '#1d2024', '#7d7873', '#d8d6d0', '#3b3e42'],
   // 미사일 종류: len 길이, r 반지름, mid 가운데 날개 유무
+  // (성능 수치는 CONFIG.missiles. 여기는 모양만)
   MISSILES: {
-    sr: { len: 2.9, r: 0.064, mid: false },     // 단거리 적외선
-    mr: { len: 3.65, r: 0.089, mid: true }      // 중거리 레이더
+    sr: { len: 2.9, r: 0.064, mid: false },     // 단거리 (적외선 느낌)
+    mr: { len: 3.65, r: 0.089, mid: true },     // 중거리 (레이더 느낌)
+    as: { len: 3.85, r: 0.17, mid: true },      // 대함 (바다 위를 낮게 나는 아음속)
+    hs: { len: 4.2, r: 0.21, w: 0.31, stealth: true },   // 대형 대함: 각진 스텔스 몸통 (외부 파일론 전용)
+    tlam: { len: 5.6, r: 0.26, mid: true }      // 토마호크 느낌 (아군 함정이 쏘는 지원 사격. 슬롯에는 달지 않는다)
   },
+  EXT_LOADOUT: ['hs', 'as', 'mr', 'sr'],   // 외부 파일론 한쪽 날개 안→밖 기본 장착 (Phase 5 로드아웃에서 바꾼다)
   BAY: { openTime: 0.35, pushTime: 0.22, pushDist: 0.9, holdTime: 0.25 },
   // 엔진 화염: 색은 선형 RGB [안쪽 심, 가운데, 노즐 쪽 푸른 기운], 길이(m)는 보통 출력·애프터버너
   // (스킨마다 화염 색이 달라지도록 Phase 5에서 바꿔 끼운다)
@@ -286,6 +291,7 @@ const Jet = {
   /* ---------- 미사일 ---------- */
   // 미사일 모양 (기수 -Z). 종류별로 한 번 만들어 두고 같이 쓴다
   missileGeo: function (kind, palette) {
+    if (Jet.MISSILES[kind].stealth) return Jet.stealthMissileGeo(kind, palette);
     const M = Jet.MISSILES[kind], b = new Jet.Builder(), L = M.len, r = M.r;
     const rot = new THREE.Matrix4().makeRotationX(-Math.PI / 2);
     const at = (z) => rot.clone().setPosition(0, 0, z);
@@ -310,6 +316,28 @@ const Jet = {
     return geo;
   },
 
+  // 각진 스텔스 미사일: 납작한 육각 단면, 끌처럼 뾰족한 머리, 등에 접힌 날개, 꼬리 날개 3장
+  stealthMissileGeo: function (kind, palette) {
+    const M = Jet.MISSILES[kind], b = new Jet.Builder(), L = M.len, h = M.r, w = M.w;
+    const ring = (z, k, ky) => ({
+      p: [[-w * 0.45 * k, h * ky, z], [w * 0.45 * k, h * ky, z], [w * k, 0, z], [w * 0.7 * k, -h * 0.9 * ky, z], [-w * 0.7 * k, -h * 0.9 * ky, z], [-w * k, 0, z]],
+      c: [0, 0, z]
+    });
+    b.loft([ring(-L / 2, 0.06, 0.15), ring(-L / 2 + 0.55, 0.75, 0.55), ring(-L / 2 + 1.2, 1, 1), ring(L / 2 - 0.25, 1, 1), ring(L / 2, 0.85, 0.8)], 4, 5, 5);
+    // 접힌 주날개 (등 위 얇은 판)
+    b.box(-w * 0.35, w * 0.35, h + 0.005, h + 0.035, -0.3, 1.1, 5);
+    // 꼬리: 위쪽 수직 날개 + 옆으로 아래로 기운 날개 2장
+    b.quad([0, h, L / 2 - 0.7], [0, h + 0.34, L / 2 - 0.15], [0, h + 0.34, L / 2], [0, h, L / 2], 5, [1, 0, L / 2]);
+    b.quad([0, h, L / 2 - 0.7], [0, h + 0.34, L / 2 - 0.15], [0, h + 0.34, L / 2], [0, h, L / 2], 5, [-1, 0, L / 2]);
+    for (let sx = -1; sx <= 1; sx += 2) {
+      const a = [sx * w, 0, L / 2 - 0.6], bb = [sx * (w + 0.3), -0.16, L / 2 - 0.1], c = [sx * (w + 0.3), -0.16, L / 2], d = [sx * w, 0, L / 2];
+      b.quad(a, bb, c, d, 5, [0, 1, L / 2]); b.quad(a, bb, c, d, 5, [0, -1, L / 2]);
+    }
+    const geo = b.build(palette);
+    geo.userData.kind = kind;
+    return geo;
+  },
+
   /* ---------- 전투기 한 대 만들기 ---------- */
   sharedMat: null,
   missileGeos: null,
@@ -318,7 +346,7 @@ const Jet = {
     opts = opts || {};
     const palette = opts.palette || Jet.PALETTE;
     if (!Jet.sharedMat) Jet.sharedMat = Jet.mat();
-    if (!Jet.missileGeos) Jet.missileGeos = { sr: Jet.missileGeo('sr', palette), mr: Jet.missileGeo('mr', palette) };
+    if (!Jet.missileGeos) { Jet.missileGeos = {}; for (const k in Jet.MISSILES) Jet.missileGeos[k] = Jet.missileGeo(k, palette); }
 
     const jet = { root: new THREE.Group(), slots: [], bays: {}, seq: [], palette: palette };
 
@@ -351,10 +379,10 @@ const Jet = {
       jet.bays[k] = { doors: doors, open: 0, maxDeg: g.maxDeg };
     }
 
-    // 무장 슬롯 0~7: 외부 파일론 (오른쪽 안→밖 0~3, 왼쪽 안→밖 4~7). 안쪽 2개는 중거리, 바깥 2개는 단거리
+    // 무장 슬롯 0~7: 외부 파일론 (오른쪽 안→밖 0~3, 왼쪽 안→밖 4~7). 안→밖: 대형 대함, 대함, 중거리, 단거리
     for (let i = 0; i < pylons.length; i++) {
-      const p = pylons[i];
-      Jet.addSlot(jet, { kind: 'ext', bay: null, type: p.rank < 2 ? 'mr' : 'sr', x: p.x, y: p.yTop - 0.26 - Jet.MISSILES[p.rank < 2 ? 'mr' : 'sr'].r - 0.03, z: p.z + 0.15 });
+      const p = pylons[i], type = Jet.EXT_LOADOUT[p.rank];
+      Jet.addSlot(jet, { kind: 'ext', bay: null, type: type, x: p.x, y: p.yTop - 0.26 - Jet.MISSILES[type].r - 0.03, z: p.z + 0.15 });
     }
     // 슬롯 8~11: 가운데 무장창 중거리 4발, 12~13: 앞쪽 좌우 무장창 단거리 1발씩
     const bx = [0.68, 0.24, -0.24, -0.68];

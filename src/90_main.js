@@ -93,7 +93,8 @@ const Main = {
     Main.player = {
       jet: jet, fs: null, inp: null,
       vapor: [new Fx.Trail({ life: 0.3 }), new Fx.Trail({ life: 0.3 })],   // 날개 끝 베이퍼 (오른쪽, 왼쪽). 금방 흩어진다
-      dead: false, deadT: 0, deadPos: new THREE.Vector3(), lastVel: new THREE.Vector3()
+      dead: false, deadT: 0, deadPos: new THREE.Vector3(), lastVel: new THREE.Vector3(),
+      hp: CONFIG.player.hp, hurtT: 0             // 체력, 맞은 뒤 화면이 붉게 번쩍이는 남은 시간
     };
     Main.respawn();
   },
@@ -106,6 +107,7 @@ const Main = {
     fs.thrust = CONFIG.flight.thrustMil * 0.8;
     p.fs = fs; p.inp = Flight.input();
     p.dead = false; p.deadT = 0;
+    p.hp = CONFIG.player.hp; p.hurtT = 0;
     p.jet.root.visible = true;
     Jet.reload(p.jet);                                  // 다시 시작하면 미사일도 다시 채운다
     Wep.reset();
@@ -123,11 +125,20 @@ const Main = {
     p.jet.root.visible = false;
   },
 
-  // 외부 파일론에 달린 미사일 수 (항력에 들어간다)
+  // 외부 파일론에 달린 미사일 양 (항력·레이더 반사에 들어간다). 큰 미사일일수록 store 배율만큼 더 센다
   countStores: function (jet) {
     let n = 0;
-    for (let i = 0; i < jet.slots.length; i++) if (jet.slots[i].kind === 'ext' && jet.slots[i].loaded) n++;
+    for (let i = 0; i < jet.slots.length; i++) { const s = jet.slots[i]; if (s.kind === 'ext' && s.loaded) n += CONFIG.missiles[s.type].store; }
     return n;
+  },
+
+  // 내 기체가 피해를 받는다 (미사일 직접·근접). 체력이 0이면 공중에서 폭발
+  hurt: function (dmg, at) {
+    const p = Main.player;
+    if (!p || p.dead || dmg <= 0) return;
+    p.hp = Math.max(0, p.hp - dmg);
+    p.hurtT = 0.6;
+    if (p.hp <= 0) Main.crash();
   },
 
   // 물리 상태를 모델·화염·베이퍼·카메라에 옮긴다 (그리기 직전, 프레임마다)
@@ -150,6 +161,7 @@ const Main = {
     const p = Main.player;
     if (!p) return;
     Hud.step(dt, p);
+    p.hurtT = Math.max(0, p.hurtT - dt);
     Targets.update(dt);
     Wep.step(dt, p);                                 // 기관총 (죽은 뒤에도 날아가던 탄은 계속 간다)
     if (p.dead) {

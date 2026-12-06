@@ -7,6 +7,8 @@
  * - 경고: PULL UP, STALL, OVERHEAT / 높은 G에서 블랙아웃, 마이너스 G에서 레드아웃
  * - 표적: 화면 안이면 상자(이름·거리), 화면 밖이면 가장자리 화살표, 레이더에 점, 오른쪽 위에 무리·남은 표적
  * - 기관총: 리드 조준원(기수 표시를 여기에 맞추고 쏜다), 왼쪽 아래 GUN 열 게이지, 과열 경고
+ * - 미사일: 락온 원(표적에 미끄러져 붙음, 락온 진행 호, LOCK이면 빨강), 쓸 미사일·남은 수, NO WPN, 토마호크 상태·도착 시간
+ * - 내 기체 체력(HULL), 맞으면 화면이 붉게 번쩍인다
  * 방향이 있는 표시는 '월드 방향 → 카메라로 투영'해서 그리므로 3인칭·콕핏 어디서나 맞는 자리에 온다
  * ========================================================================== */
 const Hud = {
@@ -78,6 +80,7 @@ const Hud = {
     ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowOffsetX = 1; ctx.shadowOffsetY = 1; ctx.shadowBlur = 0;
     ctx.strokeStyle = C.color; ctx.fillStyle = C.color; ctx.lineWidth = 1.5 * s;
 
+    if (p.hurtT > 0) { ctx.fillStyle = 'rgba(255,40,30,' + (0.35 * p.hurtT / 0.6).toFixed(3) + ')'; ctx.fillRect(0, 0, W, H); ctx.fillStyle = C.color; }
     if (p.dead) {
       const left = Math.max(0, CONFIG.crash.respawn - p.deadT);
       ctx.textAlign = 'center'; ctx.fillStyle = C.warn;
@@ -94,6 +97,7 @@ const Hud = {
     Hud.targets();
     Hud.markers(p, fwd);
     Hud.gun();
+    Hud.lock(p);
     Hud.compass(fwd);
     Hud.tapes(fs);
     Hud.engine(p);
@@ -148,7 +152,20 @@ const Hud = {
     // 오른쪽 위: 무리 번호와 남은 표적
     Hud.font(13); ctx.textAlign = 'right';
     ctx.fillText('WAVE ' + Targets.wave + '   TGT ' + left + '   KILLS ' + Targets.kills, W - 26 * s, 34 * s);
-    if (Targets.nextWaveT > 0) { Hud.font(12); ctx.fillText('NEXT WAVE ' + Math.ceil(Targets.nextWaveT), W - 26 * s, 52 * s); }
+    let ty = 52 * s;
+    Hud.font(12);
+    if (Targets.nextWaveT > 0) { ctx.fillText('NEXT WAVE ' + Math.ceil(Targets.nextWaveT), W - 26 * s, ty); ty += 17 * s; }
+    // 토마호크: 쿨다운과 날아오는 중인 미사일의 도착까지 남은 시간
+    ctx.fillStyle = Wep.supCool > 0 ? C.caution : C.color;
+    ctx.fillText(Wep.supCool > 0 ? 'SUPPORT ' + Math.ceil(Wep.supCool) + 's' : 'SUPPORT READY [V]', W - 26 * s, ty); ty += 17 * s;
+    ctx.fillStyle = C.color;
+    for (let i = 0; i < Wep.flying.length; i++) {
+      const m = Wep.flying[i];
+      if (m.type !== 'tlam') continue;
+      const eta = m.target && Wep.tAlive(m.target) ? m.pos.distanceTo(m.aim) / m.C.speed : 0;
+      ctx.fillText('TLAM INBOUND ' + Math.ceil(eta) + 's', W - 26 * s, ty); ty += 17 * s;
+      if (Hud.projPt(m.pos, pt)) { ctx.beginPath(); ctx.arc(pt.x, pt.y, 5 * s, 0, Math.PI * 2); ctx.stroke(); ctx.textAlign = 'left'; ctx.fillText('TLAM', pt.x + 8 * s, pt.y + 4 * s); ctx.textAlign = 'right'; }
+    }
   },
 
   /* ---------- 피치 래더 ---------- */
@@ -234,6 +251,44 @@ const Hud = {
     ctx.fillText('GUN ' + Math.round(L.dist), x + r + 8 * s, y + 4 * s);
   },
 
+  /* ---------- 락온 원 ----------
+   * 기수 둘레(표적을 잡으면 표적 쪽으로 미끄러진 자리)에 그때 쓸 미사일의 락온 원 크기로 그린다
+   * 표적이 없으면 점선, 잡는 중이면 바깥 호가 차오르고, LOCK이면 빨갛게. 맞는 미사일이 없으면 노랗게 NO WPN */
+  lock: function (p) {
+    const S = Wep.seek, ctx = Hud.ctx, s = Hud.s, C = CONFIG.hud, P = Hud._p, cam = World.camera;
+    if (!Hud.proj(S.dir, P[5])) return;
+    const M = S.type ? CONFIG.missiles[S.type] : null, cone = (M ? M.cone : CONFIG.lock.idleCone) * Core.DEG;
+    const R = Math.tan(cone) / Math.tan(cam.fov * Core.DEG / 2) * Hud.H / 2;
+    const x = P[5].x, y = P[5].y, blink = Math.floor(Main.simTime * 6) % 2 === 0;
+    const col = S.locked ? C.warn : S.noWpn ? C.caution : C.color;
+    ctx.save();
+    ctx.strokeStyle = col; ctx.fillStyle = col;
+    if (!S.t) { ctx.globalAlpha = 0.35; ctx.setLineDash([6 * s, 6 * s]); }
+    ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+    if (S.t && M && !S.locked) {
+      ctx.lineWidth = 3 * s;
+      ctx.beginPath(); ctx.arc(x, y, R + 5 * s, -Math.PI / 2, -Math.PI / 2 + S.prog * Math.PI * 2); ctx.stroke();
+      ctx.lineWidth = 1.5 * s;
+    }
+    // 잡은 표적에 마름모 (LOCK이면 두껍게)
+    if (S.t && Hud.projPt(Targets.aimPoint(S.t, Hud._b), P[4])) {
+      const d = (S.locked ? 13 : 10) * s;
+      ctx.lineWidth = (S.locked ? 2.5 : 1.5) * s;
+      ctx.beginPath(); ctx.moveTo(P[4].x, P[4].y - d); ctx.lineTo(P[4].x + d, P[4].y); ctx.lineTo(P[4].x, P[4].y + d); ctx.lineTo(P[4].x - d, P[4].y); ctx.closePath(); ctx.stroke();
+      ctx.lineWidth = 1.5 * s;
+    }
+    Hud.font(12, 700); ctx.textAlign = 'center';
+    let txt = '';
+    if (S.locked) txt = (blink ? 'LOCK  ' : '      ') + M.name + ' ' + Wep.count(p.jet, S.type);
+    else if (S.noWpn) txt = 'NO WPN';
+    else if (S.t && M) txt = M.name + ' ' + Wep.count(p.jet, S.type);
+    if (Wep.dryT > 0 && !S.locked && !S.noWpn) { ctx.fillStyle = C.caution; txt = 'NO LOCK'; }
+    ctx.fillText(txt, x, y + R + 18 * s);
+    if (Wep.supMsg > 0) { ctx.fillStyle = C.caution; ctx.fillText(Wep.supWhy === 'WAIT' ? 'SUPPORT ' + Math.ceil(Wep.supCool) + 's' : 'SUPPORT: LOCK A SHIP', x, y + R + 34 * s); }
+    ctx.restore();
+  },
+
   /* ---------- 컴퍼스 (북쪽 = -Z) ---------- */
   compass: function (fwd) {
     const ctx = Hud.ctx, s = Hud.s, cx = Hud.W / 2, y = 38 * s, px = CONFIG.hud.compassPx * s, half = 34;
@@ -316,7 +371,7 @@ const Hud = {
   engine: function (p) {
     const ctx = Hud.ctx, s = Hud.s, C = CONFIG.hud, fs = p.fs;
     const x = 26 * s, w = 150 * s, h = 7 * s;
-    let y = Hud.H - 150 * s;
+    let y = Hud.H - 170 * s;
     const bar = (label, v, col, txt) => {
       Hud.font(12); ctx.textAlign = 'left'; ctx.fillStyle = col;
       ctx.fillText(label, x, y);
@@ -326,6 +381,8 @@ const Hud = {
       ctx.strokeStyle = col; ctx.strokeRect(x + 44 * s, y - h, w - 44 * s, h);
       y += 20 * s;
     };
+    const hp = p.hp / CONFIG.player.hp;
+    bar('HULL', hp, hp < 0.35 ? C.warn : hp < 0.7 ? C.caution : C.color, Math.round(p.hp) + '');
     bar('THR', fs.ab ? 1 : fs.throttle, C.color, fs.ab ? 'AB' : Math.round(fs.throttle * 100) + '%');
     const blink = Math.floor(Main.simTime * 3) % 2 === 0;
     bar('AB', fs.abGauge, fs.abGauge < 0.2 ? C.caution : '#8fdcff', Math.round(fs.abGauge * 100) + '%');

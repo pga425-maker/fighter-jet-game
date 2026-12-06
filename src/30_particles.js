@@ -19,6 +19,7 @@ const Fx = {
       this.spread = o.spread || 1.6;         // 끝으로 갈수록 몇 배까지 넓어지는지
       this.alpha = o.alpha || 0.55;
       this.nearFade = o.nearFade || [6, 26];  // 카메라와 이 거리(m) 사이에서 옅어진다
+      this.soft = !!o.soft;                  // true면 띠 가장자리를 부드럽게 (연기처럼), 새로 생긴 쪽 끝도 옅게
       this.pts = [];                         // { x, y, z, a(진하기), t(남긴 시각) }
       const n = this.max * 2;
       this.posArr = new Float32Array(n * 3);
@@ -26,6 +27,9 @@ const Fx = {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(this.posArr, 3));
       geo.setAttribute('aA', new THREE.BufferAttribute(this.aArr, 1));
+      const side = new Float32Array(n);
+      for (let i = 0; i < n; i++) side[i] = i % 2 ? 1 : -1;
+      geo.setAttribute('aS', new THREE.BufferAttribute(side, 1));
       const idx = [];
       for (let i = 0; i + 1 < this.max; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
       geo.setIndex(idx);
@@ -34,11 +38,12 @@ const Fx = {
       this.mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
         uniforms: { uCol: { value: new THREE.Vector3().fromArray(o.color || [0.95, 0.97, 1.0]) } },
         vertexShader:
-          'attribute float aA;\nvarying float vA;\n' +
-          'void main(){ vA = aA; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }\n',
+          'attribute float aA;\nattribute float aS;\nvarying float vA;\nvarying float vS;\n' +
+          'void main(){ vA = aA; vS = aS; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }\n',
         fragmentShader:
-          'uniform vec3 uCol;\nvarying float vA;\n' +
-          'void main(){ gl_FragColor = vec4(uCol, vA);' + World.GLSL_OUT + '}\n',
+          'uniform vec3 uCol;\nvarying float vA;\nvarying float vS;\n' +
+          'void main(){ float e = ' + (this.soft ? '1.0 - vS * vS' : '1.0') + ';\n' +
+          '  gl_FragColor = vec4(uCol, vA * e * e);' + World.GLSL_OUT + '}\n',
         transparent: true, depthWrite: false, side: THREE.DoubleSide
       }));
       this.mesh.frustumCulled = false;
@@ -73,7 +78,8 @@ const Fx = {
         P[i * 6 + 3] = p.x + sx; P[i * 6 + 4] = p.y + sy; P[i * 6 + 5] = p.z + sz;
         const cd = Math.sqrt(cx * cx + cy * cy + cz * cz);
         const near = Core.clamp((cd - this.nearFade[0]) / (this.nearFade[1] - this.nearFade[0]), 0, 1);   // 카메라 바로 옆을 지나는 부분은 투명하게
-        const a = p.a * this.alpha * (1 - age) * Math.min(1, i / 3) * near;    // 꼬리 끝과 첫 점은 부드럽게
+        let a = p.a * this.alpha * (1 - age) * Math.min(1, i / 3) * near;    // 꼬리 끝과 첫 점은 부드럽게
+        if (this.soft && i === n - 1) a *= 0.35;                                // 막 생긴 쪽(불꽃 바로 뒤)은 옅게
         A[i * 2] = a; A[i * 2 + 1] = a;
       }
       this.geo.attributes.position.needsUpdate = true;
@@ -126,13 +132,15 @@ const Fx = {
     spawn(o) {
       if (!this.free.length) return;
       const i = this.free.pop(), q = this.p[i];
-      q.alive = true; q.age = 0;
+      q.alive = true; q.age = 0; q.born = Main.simTime; q.fresh = true;    // 태어난 게임 시각 (첫 움직임을 그만큼만)
       q.x = o.x; q.y = o.y; q.z = o.z; q.vx = o.vx || 0; q.vy = o.vy || 0; q.vz = o.vz || 0;
       q.life = o.life; q.s0 = o.s0; q.s1 = o.s1; q.c0 = o.c0; q.c1 = o.c1 || o.c0; q.c2 = o.c2 || q.c1;
       q.drag = o.drag || 0; q.grav = o.grav || 0; q.rise = o.rise || 0;
     }
 
-    update(dt) {
+    // 효과는 화면 프레임마다 움직이고 게임 계산은 그 사이 여러 번 돈다. 그 사이 태어난 점은 첫 프레임에 태어난 뒤 시간만큼만 움직인다
+    // (안 그러면 빠른 미사일 불꽃이 한 프레임치를 더 날아가 미사일보다 앞에 보인다)
+    update(dt, now) {
       // 살아 있는 점이 없으면 계산도 GPU 업로드도 하지 않는다 (마지막 점이 사라진 프레임에만 한 번 지운다)
       const live = this.max - this.free.length;
       if (!live && !this.dirty) return;
@@ -141,11 +149,13 @@ const Fx = {
       for (let i = 0; i < this.max; i++) {
         const q = this.p[i];
         if (!q.alive) { C[i * 4 + 3] = 0; continue; }
-        q.age += dt;
+        let d = dt;
+        if (q.fresh) { q.fresh = false; d = Math.min(dt, Math.max(0, now - q.born)); }
+        q.age += d;
         if (q.age >= q.life || q.y < -2) { q.alive = false; this.free.push(i); C[i * 4 + 3] = 0; continue; }
-        const k = Math.exp(-q.drag * dt);
-        q.vx *= k; q.vy = q.vy * k + (q.rise - q.grav) * dt; q.vz *= k;
-        q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt;
+        const k = Math.exp(-q.drag * d);
+        q.vx *= k; q.vy = q.vy * k + (q.rise - q.grav) * d; q.vz *= k;
+        q.x += q.vx * d; q.y += q.vy * d; q.z += q.vz * d;
         const t = q.age / q.life;
         P[i * 3] = q.x; P[i * 3 + 1] = q.y; P[i * 3 + 2] = q.z;
         S[i] = q.s0 + (q.s1 - q.s0) * Math.sqrt(t);
@@ -337,6 +347,6 @@ const Fx = {
     // 점 크기 환산: 화면 높이(px) ÷ (2·tan(시야각/2)) → 1m가 1m 거리에서 몇 px인지
     const c = World.camera, h = World.renderer.domElement.height;
     const scale = h / (2 * Math.tan(c.fov * Core.DEG / 2));
-    for (const k in Fx.pools) { Fx.pools[k].mat.uniforms.uScale.value = scale; Fx.pools[k].update(dt); }
+    for (const k in Fx.pools) { Fx.pools[k].mat.uniforms.uScale.value = scale; Fx.pools[k].update(dt, t); }
   }
 };
