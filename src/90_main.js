@@ -27,6 +27,7 @@ const Main = {
     Clouds.init();
     Fx.init();
     Main.spawnPlayer();
+    Targets.init();
     Input.init();
     Hud.init();
     Main.setQuality(Main.quality);
@@ -105,6 +106,7 @@ const Main = {
     p.fs = fs; p.inp = Flight.input();
     p.dead = false; p.deadT = 0;
     p.jet.root.visible = true;
+    Jet.reload(p.jet);                                  // 다시 시작하면 미사일도 다시 채운다
     Input.resetAim(fs);
     Cam.ready = false;
     Main.syncPlayer();
@@ -146,6 +148,7 @@ const Main = {
     const p = Main.player;
     if (!p) return;
     Hud.step(dt, p);
+    Targets.update(dt);
     if (p.dead) {
       p.deadT += dt;
       if (p.deadT >= CONFIG.crash.respawn) Main.respawn();
@@ -155,6 +158,7 @@ const Main = {
     Input.step(dt, p);
     p.lastVel.copy(p.fs.vel);
     Flight.step(p.fs, p.inp, dt);
+    if (!p.fs.crashed && Targets.collide(p.fs.pos, CONFIG.targets.bodyR)) p.fs.crashed = true;   // 표적에 부딪힘
     Jet.update(p.jet, dt);
     if (p.fs.crashed) Main.crash();
   },

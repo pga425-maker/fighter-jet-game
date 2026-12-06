@@ -5,6 +5,7 @@
  * - 왼쪽 아래: 스로틀·애프터버너 게이지·과열, 에어브레이크, 회피 기동 준비
  * - 가운데 아래: 무장창 그림 (외부 8 + 내부 6, 문 열림) / 오른쪽 아래: 레이더 화면 (적 레이더에 잡히는 거리)
  * - 경고: PULL UP, STALL, OVERHEAT / 높은 G에서 블랙아웃, 마이너스 G에서 레드아웃
+ * - 표적: 화면 안이면 상자(이름·거리), 화면 밖이면 가장자리 화살표, 레이더에 점, 오른쪽 위에 무리·남은 표적
  * 방향이 있는 표시는 '월드 방향 → 카메라로 투영'해서 그리므로 3인칭·콕핏 어디서나 맞는 자리에 온다
  * ========================================================================== */
 const Hud = {
@@ -89,6 +90,7 @@ const Hud = {
     ctx.beginPath(); ctx.rect(W / 2 - 205 * s, 72 * s, 410 * s, H - 72 * s - 150 * s); ctx.clip();
     Hud.ladder(fwd);
     ctx.restore();
+    Hud.targets();
     Hud.markers(p, fwd);
     Hud.compass(fwd);
     Hud.tapes(fs);
@@ -96,6 +98,55 @@ const Hud = {
     Hud.weapons(p);
     Hud.radar(p);
     Hud.warnings(fs);
+  },
+
+  /* ---------- 표적 ---------- */
+  // 월드 점 → 화면 좌표. 카메라 뒤면 false
+  projPt: function (pt, out) {
+    const v = Hud._v.copy(pt).project(World.camera);
+    if (v.z > 1 || v.z < -1) return false;
+    out.x = (v.x * 0.5 + 0.5) * Hud.W; out.y = (-v.y * 0.5 + 0.5) * Hud.H;
+    return true;
+  },
+
+  targets: function () {
+    const ctx = Hud.ctx, s = Hud.s, C = CONFIG.hud, W = Hud.W, H = Hud.H, cam = World.camera, pt = Hud._p[0];
+    const mx = 40 * s, my = 60 * s;
+    let left = 0;
+    Hud.font(11);
+    ctx.textAlign = 'center';
+    for (let i = 0; i < Targets.list.length; i++) {
+      const t = Targets.list[i];
+      if (!t.alive) continue;
+      left++;
+      const dist = cam.position.distanceTo(t.pos), col = t.hp < t.hpMax * 0.5 ? C.caution : C.color;
+      ctx.strokeStyle = col; ctx.fillStyle = col;
+      const on = Hud.projPt(t.pos, pt) && pt.x > mx && pt.x < W - mx && pt.y > my && pt.y < H - my;
+      if (on) {
+        // 상자: 드론은 정사각형, 배는 납작한 직사각형. 가까우면 실제 크기에 맞춰 커진다
+        const px = Math.max(1, t.radius * (H / 2) / Math.tan(cam.fov * Core.DEG / 2) / Math.max(1, dist));
+        const hw = Core.clamp(px, t.kind === 'air' ? 9 * s : 16 * s, 160 * s), hh = t.kind === 'air' ? hw : Math.max(8 * s, hw * 0.35);
+        ctx.strokeRect(pt.x - hw, pt.y - hh, hw * 2, hh * 2);
+        ctx.fillText(t.name + ' ' + (dist / 1000).toFixed(1), pt.x, pt.y + hh + 13 * s);
+      } else {
+        // 화면 밖: 그쪽 방향 가장자리에 화살표
+        const v = Hud._a.copy(t.pos).applyMatrix4(cam.matrixWorldInverse);
+        let ax = v.x, ay = -v.y;
+        if (v.z > 0 && Math.abs(ax) < 1e-3 && Math.abs(ay) < 1e-3) ay = 1;
+        const a = Math.atan2(ay, ax), rx = W / 2 - mx, ry = H / 2 - my;
+        const k = 1 / Math.max(Math.abs(Math.cos(a)) / rx, Math.abs(Math.sin(a)) / ry);
+        const x = W / 2 + Math.cos(a) * k, y = H / 2 + Math.sin(a) * k;
+        ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+        ctx.beginPath(); ctx.moveTo(9 * s, 0); ctx.lineTo(-5 * s, -6 * s); ctx.lineTo(-5 * s, 6 * s); ctx.closePath();
+        if (t.kind === 'air') ctx.stroke(); else ctx.fill();
+        ctx.restore();
+      }
+    }
+    ctx.strokeStyle = C.color; ctx.fillStyle = C.color;
+    // 오른쪽 위: 무리 번호와 남은 표적
+    Hud.font(13); ctx.textAlign = 'right';
+    ctx.fillText('WAVE ' + Targets.wave + '   TGT ' + left + '   KILLS ' + Targets.kills, W - 26 * s, 34 * s);
+    if (Targets.nextWaveT > 0) { Hud.font(12); ctx.fillText('NEXT WAVE ' + Math.ceil(Targets.nextWaveT), W - 26 * s, 52 * s); }
   },
 
   /* ---------- 피치 래더 ---------- */
@@ -302,11 +353,14 @@ const Hud = {
     const ctx = Hud.ctx, s = Hud.s, C = CONFIG.hud, R = 86 * s;
     const cx = Hud.W - 26 * s - R, cy = Hud.H - 30 * s - R;
     const st = Radar.playerState(p), env = Radar.envelope(st, Hud.env.length, Hud.env);
-    let mx = 0;
+    let mx = 0, far = 0;
     for (let i = 0; i < env.length; i++) mx = Math.max(mx, env[i]);
+    const pos = p.fs.pos, fwd = Hud._b.set(0, 0, -1).applyQuaternion(p.fs.q);
+    const hd = Math.atan2(fwd.x, -fwd.z), sh = Math.sin(hd), ch = Math.cos(hd);
+    for (let i = 0; i < Targets.list.length; i++) if (Targets.list[i].alive) far = Math.max(far, Math.hypot(Targets.list[i].pos.x - pos.x, Targets.list[i].pos.z - pos.z));
     const S = CONFIG.radar.scopes;
     let scope = S[S.length - 1];
-    for (let i = 0; i < S.length; i++) if (S[i] >= mx * 1.08) { scope = S[i]; break; }
+    for (let i = 0; i < S.length; i++) if (S[i] >= Math.max(mx, far) * 1.08) { scope = S[i]; break; }
     ctx.save();
     ctx.shadowColor = 'transparent';
     ctx.fillStyle = 'rgba(4,12,8,0.42)';
@@ -325,6 +379,20 @@ const Hud = {
     ctx.closePath();
     ctx.save(); ctx.shadowColor = 'transparent'; ctx.fillStyle = 'rgba(255,74,58,0.20)'; ctx.fill(); ctx.restore();
     ctx.strokeStyle = C.warn; ctx.stroke(); ctx.strokeStyle = C.color;
+    // 표적: 기수 방향이 위. 드론은 동그라미, 배는 네모
+    for (let i = 0; i < Targets.list.length; i++) {
+      const t = Targets.list[i];
+      if (!t.alive) continue;
+      const dx = t.pos.x - pos.x, dz = t.pos.z - pos.z;
+      const right = dx * ch + dz * sh, ahead = dx * sh - dz * ch;          // 기수 기준 오른쪽·앞
+      const k = Math.min(1, Math.hypot(right, ahead) / scope) * R / Math.max(1, Math.hypot(right, ahead));
+      const x = cx + right * k, y = cy - ahead * k;
+      ctx.fillStyle = t.hp < t.hpMax * 0.5 ? C.caution : C.color;
+      ctx.beginPath();
+      if (t.kind === 'air') ctx.arc(x, y, 3 * s, 0, Math.PI * 2); else ctx.rect(x - (t.kind === 'big' ? 5 : 3.5) * s, y - 3 * s, (t.kind === 'big' ? 10 : 7) * s, 6 * s);
+      ctx.fill();
+    }
+    ctx.fillStyle = C.color;
     // 내 기체
     ctx.beginPath(); ctx.moveTo(cx, cy - 6 * s); ctx.lineTo(cx - 4.5 * s, cy + 5 * s); ctx.lineTo(cx + 4.5 * s, cy + 5 * s); ctx.closePath(); ctx.fill();
     // 글자: 정면 RCS, 탐지 거리 (정면 / 가장 먼 방향)

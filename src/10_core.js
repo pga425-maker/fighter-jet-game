@@ -74,6 +74,20 @@ const CONFIG = {
     sunSpec: [1100, 70]   // 햇빛 반사 날카로움 [가까이, 멀리]. 멀수록 넓게 퍼져 '햇빛 길'이 생긴다
   },
 
+  // 연습 표적 (Phase 2). 거리 m, 속도 m/s
+  targets: {
+    drones: 3, droneMax: 6,         // 첫 무리 드론 수, 무리마다 1대씩 늘어 최대
+    droneDist: [3000, 7000],        // 내 기체에서 떨어진 거리
+    droneAlt: [500, 2600],
+    droneSpeed: [170, 230],
+    droneTurnR: [2600, 4500],       // 선회 반지름 (경사각 약 40~60°)
+    ships: 2, shipDist: [6000, 11000], shipSpeed: 9,
+    bigDist: [11000, 15000], bigSpeed: 7,
+    sinkTime: 16,                   // 격침된 배가 다 가라앉는 시간 (초)
+    waveDelay: 5,                   // 무리를 다 잡고 다음 무리까지 (초)
+    bodyR: 4                        // 내 기체가 표적에 부딪혔다고 보는 크기 (m)
+  },
+
   // 구름층: 뭉게구름 무리. 거리·크기 단위는 m
   clouds: {
     seed: 4242,           // 같은 씨앗이면 늘 같은 하늘

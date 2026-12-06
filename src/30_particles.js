@@ -162,8 +162,8 @@ const Fx = {
   },
 
   init: function () {
-    Fx.pools.fire = new Fx.Pool({ max: 400, additive: true, soft: 0.05 });
-    Fx.pools.smoke = new Fx.Pool({ max: 500, additive: false, soft: 0.25 });
+    Fx.pools.fire = new Fx.Pool({ max: 500, additive: true, soft: 0.05 });
+    Fx.pools.smoke = new Fx.Pool({ max: 900, additive: false, soft: 0.25 });   // 폭발 연기·물기둥 + 배 물보라·피격 연기
   },
 
   // 방향이 고른 무작위 단위 벡터
