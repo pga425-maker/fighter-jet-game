@@ -32,6 +32,7 @@ Three.js r128로 만드는 3D 현대 전투기 비행 전투 브라우저 게임
 | 20_world.js | 렌더러, 하늘·태양·바다 셰이더, 안개, 구름층, 시간대(주간·노을·야간) | 1 |
 | 30_particles.js | 파티클 풀, 예광탄, 폭발, 연기 트레일, 윙팁 베이퍼, 애프터버너 불꽃 | 1~2 |
 | 40_jet.js | 전투기 모델, 외부 파일론 8 + 내부 무장창 6(가운데 4, 앞쪽 좌우 1씩), 베이 도어 애니메이션, 스킨 칠 영역 | 1 |
+| 42_bomber.js | B-2 모양 전익 폭격기 모델 (플레이어용 두 번째 기체, 폭탄창 2개, 날개 기관총 2정). 조종은 Phase 5 격납고에서 붙인다 | 1~5 |
 | 45_flight.js | 비행 물리 (양력·항력·추력·중력, 받음각, 실속, G, 애프터버너 게이지·과열. 연료는 없음) | 1 |
 | 50_weapons.js | 20mm 기관총, 비례항법 유도 미사일, 락온, 플레어·채프 | 2 |
 | 55_ai.js | 적 편대 AI, 적 에이스의 미사일 회피(코브라·스플릿-S·플레어) | 3 |
@@ -101,6 +102,7 @@ sh tools/mktest.sh            # 테스트용 tools/test.html (window.__dbg 디�
 node tools/smoke.mjs          # 배포본·테스트본이 오류 없이 켜지고 메인 루프가 도는지 + 스크린샷(shots/)
 node tools/envshot.mjs        # 시간대 3종 × 낮은·높은 고도 하늘·바다 스크린샷 (shots/env_*.png)
 node tools/jetshot.mjs        # 전투기 360도 8장 + 무장창 열림 + 발사 순서 검사 (shots/jet_sheet.png 등)
+node tools/bombershot.mjs     # 폭격기 360도 8장 + 위에서 본 모양 + 폭탄창·기관총 (shots/bomber_sheet.png)
 node tools/flighttest.mjs     # 비행 물리 시나리오 검사 (속도·G·실속·롤·애프터버너 과열·추락 등)
 node tools/flightshot.mjs     # 군용추력·애프터버너 화염, 급선회 베이퍼 스크린샷 (shots/fl_sheet.png)
 ```

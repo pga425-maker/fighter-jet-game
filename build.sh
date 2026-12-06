@@ -3,6 +3,6 @@
 # 새 파일을 만들면 아래 FILES 순서에 넣는다 (tools/mktest.sh도 이 파일을 거쳐 만들어지므로 여기만 고치면 된다)
 set -e
 cd "$(dirname "$0")"
-FILES="src/00_head.html src/10_core.js src/20_world.js src/30_particles.js src/40_jet.js src/45_flight.js src/90_main.js src/99_tail.html"
+FILES="src/00_head.html src/10_core.js src/20_world.js src/30_particles.js src/40_jet.js src/42_bomber.js src/45_flight.js src/90_main.js src/99_tail.html"
 cat $FILES > index.html
 wc -c index.html | awk '{print "index.html bytes:", $1}'
