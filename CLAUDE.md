@@ -18,7 +18,7 @@ Three.js r128로 만드는 3D 현대 전투기 비행 전투 브라우저 게임
 - 모든 JS 파일은 하나의 `<script>`로 이어 붙여지므로 전역 이름이 겹치면 안 된다. 새 파일을 만들면 `build.sh`와 `tools/mktest.sh`의 순서에 넣는다.
 - **네임스페이스 규칙**: 파일마다 객체 하나로 묶어서 짠다 (예: `Jet`, `Flight`, `Wep`, `Hud`, `Upg`). 함수·상태는 `Flight.update()`, `Wep.ammo`처럼 그 객체 안에 둔다.
   - 파일 밖 전역은 `CONFIG`처럼 꼭 필요한 공용 이름만 둔다. 같은 이름의 `const`가 두 번 나오면 게임 전체가 안 켜지고, `let`이 겹치면 오류 없이 값이 덮어써진다.
-  - boatgame 카드 코드를 가져올 때도 `un()`, `upgApply()` 같은 전역 함수를 `Upg.n()`, `Upg.apply()`처럼 `Upg` 안으로 옮긴다.
+  - boatgame 카드 코드를 가져올 때도 `un()`, `upgApply()` 같은 전역 함수를 `Upg.count(id)`, `Upg.apply()`처럼 `Upg` 안으로 옮긴다.
 - 배포본은 cdnjs의 Three.js r128을 쓴다. 테스트는 `vendor/three.min.js`(r128)를 대신 넣어 인터넷 없이 돈다.
 - 3D 모델과 소리는 파일 없이 코드로 만든다 (도형을 쌓는 모델, Web Audio 합성음). 나중에 GLTF·WAV로 바꿀 수 있게 모델·소리를 만드는 함수는 한곳에 모아 둔다.
 - 저사양 대응: 60fps 상한, 해상도 상한, 저사양 모드. 크롬북에서도 60fps가 목표다.
