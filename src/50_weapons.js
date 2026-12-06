@@ -49,8 +49,9 @@ const Wep = {
     Wep.lead.on = false; Wep.lead.t = null;
     Wep.unlock(); Wep.refireT = 0; Wep.seek.dir.set(0, 0, -1);    // 다시 시작: 락온 원도 기수(처음 방향) 자리로
     // 미사일: 날아가던 것은 치우고(연기 꼬리는 제 수명만큼 남는다), 토마호크 쿨다운도 처음부터
-    for (let i = 0; i < Wep.flying.length; i++) { const m = Wep.flying[i]; World.scene.remove(m.mesh); if (m.trail) m.trail.owner = null; }
+    for (let i = 0; i < Wep.flying.length; i++) { const m = Wep.flying[i]; m.alive = false; World.scene.remove(m.mesh); if (m.trail) m.trail.owner = null; }
     Wep.flying.length = 0;
+    Cam.msl = null;
     Wep.supCool = 0; Wep.supMsg = 0; Wep.dryT = 0;
   },
 
@@ -294,7 +295,7 @@ const Wep = {
     m.mesh.quaternion.setFromUnitVectors(Wep._fwd0, Wep._h.copy(m.vel).normalize());
     const tail = Wep._o.copy(m.pos).addScaledVector(Wep._h, -Jet.MISSILES[m.type].len * 0.5);
     if (motor) Fx.pools.fire.spawn({ x: tail.x, y: tail.y, z: tail.z, vx: m.vel.x * 0.9, vy: m.vel.y * 0.9, vz: m.vel.z * 0.9, life: 0.05,
-      s0: C.skim ? 0.5 : 1.0, s1: 0.3, c0: [5, 3.6, 1.6, 1], c1: [3.5, 1.4, 0.3, 0.8], c2: [1, 0.3, 0.05, 0] });
+      s0: C.skim ? 0.45 : 0.7, s1: 0.25, c0: [5, 3.6, 1.6, 1], c1: [3.5, 1.4, 0.3, 0.8], c2: [1, 0.3, 0.05, 0] });
     if (m.trail && m.step % 3 === 0) m.trail.push(tail, motor ? (C.skim ? 0.22 : 1) : 0, Main.simTime);
 
     // 신관
@@ -324,12 +325,19 @@ const Wep = {
     m.alive = false;
     World.scene.remove(m.mesh);
     if (m.trail) m.trail.owner = null;
-    Fx.explode(m.pos, m.vel, m.C.blast);
+    // 폭발 모양: 배에 맞으면 'hit', 바다 가까이에서 안 맞고 터지면 'water', 나머지는 공중 폭발
+    const ship = victim && !Wep.isPlayer(victim) && victim.kind !== 'air';
+    Fx.explode(m.pos, m.vel, m.C.blast, ship ? 'hit' : (!victim && m.pos.y < 25) ? 'water' : 'air', { debris: ship ? 4 : 0 });
     let dmg = 0;
     if (victim) {
       dmg = m.C.dmg * mul;
       if (Wep.isPlayer(victim)) Main.hurt(dmg, m.pos);
-      else { victim.flash = 0.3; Targets.damage(victim, dmg, m.pos); }
+      else {
+        victim.flash = 0.3;
+        const killed = Targets.damage(victim, dmg, m.pos);
+        // 대함 무기가 배에 맞으면 'SPLASH'(무기 명중). 공중 표적은 격추됐을 때만 (Targets.damage가 알린다)
+        if (ship && !killed && m.owner !== 'enemy') Hud.call('SPLASH', victim.name + ' HIT');
+      }
     }
     const pl = Main.player;
     if (pl && !pl.dead && victim !== pl && pl.fs.pos.distanceTo(m.pos) - CONFIG.player.bodyR < m.C.fuze) Main.hurt(m.C.dmg * CONFIG.proxMul, m.pos);

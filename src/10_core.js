@@ -209,7 +209,7 @@ const CONFIG = {
   // store: 외부 파일론에 달렸을 때 항력·레이더 반사 배율, skim: 바다 위를 나는 높이 (m. 없으면 공대공)
   missiles: {
     sr: { name: 'SRM', target: 'air', range: [400, 4000], speed: 850, accel: 420, burn: 3, coast: 25, life: 8, maxG: 40, nav: 4, lockTime: 0.8, cone: 12, dmg: 100, fuze: 10, blast: 0.55, store: 0.7 },
-    mr: { name: 'MRM', target: 'air', range: [1000, 15000], speed: 1000, accel: 320, burn: 6, coast: 25, life: 25, maxG: 30, nav: 4, lockTime: 1.5, cone: 8, dmg: 100, fuze: 12, blast: 0.65, store: 1.0 },
+    mr: { name: 'MRM', target: 'air', range: [1000, 15000], speed: 1000, accel: 320, burn: 6, coast: 25, life: 25, maxG: 30, nav: 4, lockTime: 1.5, cone: 8, dmg: 100, fuze: 12, blast: 0.65, store: 1.0, active: 6000 },   // active: 스스로 표적을 잡는 거리 (HUD PITBULL)
     as: { name: 'ASM', target: 'ship', range: [1000, 20000], speed: 280, accel: 90, burn: 999, coast: 0, life: 110, maxG: 12, nav: 3.5, lockTime: 2.0, cone: 8, dmg: 600, fuze: 14, blast: 1.3, store: 1.3, skim: 12 },
     hs: { name: 'HASM', target: 'big', range: [1000, 25000], speed: 260, accel: 80, burn: 999, coast: 0, life: 130, maxG: 10, nav: 3.5, lockTime: 2.5, cone: 6, dmg: 1600, fuze: 18, blast: 1.8, store: 1.8, skim: 10 },
     tlam: { name: 'TLAM', target: 'ship', range: [0, 99999], speed: 300, accel: 0, burn: 999, coast: 0, life: 80, maxG: 8, nav: 3.5, lockTime: 0, cone: 0, dmg: 3000, fuze: 20, blast: 2.4, store: 0, skim: 15,
@@ -243,7 +243,11 @@ const CONFIG = {
     cockpit: [0, 1.0, -5.2],  // 콕핏 시점: 조종사 눈 위치 (몸체 좌표, 캐노피 안)
     fovAB: 9,             // 애프터버너를 켜면 시야각이 이만큼(°) 넓어진다 (속도감)
     fovSpeed: 4,          // 빠를수록 시야각이 조금 넓어진다 (마하 1에서 이만큼)
-    shakeAB: 0.0026, shakeG: 0.0045, shakeStall: 0.007, shakeGun: 0.0011   // 화면 흔들림 세기 (rad)
+    shakeAB: 0.0026, shakeG: 0.0045, shakeStall: 0.007, shakeGun: 0.0011,  // 화면 흔들림 세기 (rad)
+    // 폭발 충격파: 거리 ÷ 음속 뒤에 도착한다. 세기 = shakeBlast × 크기 × (60m ÷ 거리)^1.4, 최대 blastMax
+    sound: 343, shakeBlast: 0.012, blastMax: 0.03, blastDecay: 5,
+    // 미사일 시점: 미사일 뒤 거리·위 높이·옆(m) (불꽃에 가리지 않게 살짝 위·옆), 터진 뒤 폭발을 보여 주는 시간(초)
+    mslDist: 10, mslHeight: 2.6, mslSide: 1.6, mslHold: 1.5
   },
 
   crash: { respawn: 3.5 }, // 추락 뒤 다시 시작까지 (초)

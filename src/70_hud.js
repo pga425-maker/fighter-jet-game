@@ -9,11 +9,16 @@
  * - 기관총: 리드 조준원(기수 표시를 여기에 맞추고 쏜다), 왼쪽 아래 GUN 열 게이지, 과열 경고
  * - 미사일: 락온 원(표적에 미끄러져 붙음, 락온 진행 호, LOCK이면 빨강), 쓸 미사일·남은 수, NO WPN, 토마호크 상태·도착 시간
  * - 내 기체 체력(HULL), 맞으면 화면이 붉게 번쩍인다
+ * - 격추·명중 알림: 실제 무전 용어 SPLASH (공중 표적은 격추됐을 때, 배는 대함 무기가 맞았을 때), 가까운 폭발은 섬광으로 화면이 순간 밝아진다
+ * - 날아가는 내 미사일의 남은 시간(TTI). 중거리(레이더) 미사일이 스스로 표적을 잡는 거리에 들면 PITBULL
+ * - 미사일 시점(C): 미사일 정보·표적 상자·체력·경고만 그린다
  * 방향이 있는 표시는 '월드 방향 → 카메라로 투영'해서 그리므로 3인칭·콕핏 어디서나 맞는 자리에 온다
  * ========================================================================== */
 const Hud = {
   cv: null, ctx: null, W: 0, H: 0, dpr: 1, s: 1,
   black: 0, red: 0,      // 블랙아웃·레드아웃 정도 (0~1)
+  flashA: 0,             // 폭발 섬광 밝기 (Cam.blast가 올린다)
+  callText: '', callSub: '', callT: 0,   // SPLASH 같은 알림
   gfxKey: '',
   env: new Array(36),
   FONT: 'Bahnschrift,"DIN Alternate","Roboto Condensed","Arial Narrow","Noto Sans KR",sans-serif',
@@ -49,10 +54,60 @@ const Hud = {
   // 고정 간격마다 (게임 시간): 블랙아웃·레드아웃은 높은 G를 오래 버틸수록 차오르고, 풀면 천천히 돌아온다
   step: function (dt, p) {
     const C = CONFIG.hud;
+    Hud.flashA = Math.max(0, Hud.flashA - dt * 4);
+    Hud.callT = Math.max(0, Hud.callT - dt);
     if (p.dead) { Hud.black = Math.max(0, Hud.black - dt * 2); Hud.red = Math.max(0, Hud.red - dt * 2); return; }
     const g = p.fs.gShow;
     Hud.black = Core.clamp(Hud.black + (g > C.gTol ? (g - C.gTol) * C.gRate : -C.gRecover) * dt, 0, 1);
     Hud.red = Core.clamp(Hud.red + (g < C.gTolNeg ? (C.gTolNeg - g) * C.gRate * 1.5 : -C.gRecover) * dt, 0, 1);
+  },
+
+  // 알림 한 줄 (sub: 아래 작은 글씨). 2.2초 동안 보인다
+  call: function (text, sub) { Hud.callText = text; Hud.callSub = sub || ''; Hud.callT = 2.2; },
+
+  callout: function () {
+    if (Hud.callT <= 0) return;
+    const ctx = Hud.ctx, s = Hud.s, a = Math.min(1, Hud.callT / 0.4);
+    ctx.save(); ctx.globalAlpha = a; ctx.textAlign = 'center'; ctx.fillStyle = CONFIG.hud.color;
+    Hud.font(26, 700); ctx.fillText(Hud.callText, Hud.W / 2, Hud.H * 0.25);
+    if (Hud.callSub) { Hud.font(13); ctx.fillText(Hud.callSub, Hud.W / 2, Hud.H * 0.25 + 20 * s); }
+    ctx.restore();
+  },
+
+  /* 미사일 하나의 남은 시간(초). 표적이 없으면 -1
+   * 다가가는 속도로 나누되, 엔진이 타는 동안은 최고 속도까지 빨라지는 것을 넣어 푼다 (d = v·t + ½·a·t²) */
+  tti: function (m) {
+    if (!m.target || !Wep.tAlive(m.target)) return -1;
+    const C = m.C, r = Hud._a.copy(m.aim).sub(m.pos), d = r.length();
+    const v0 = Math.max(30, -Hud._b.copy(Wep.tVel(m.target)).sub(m.vel).dot(r) / Math.max(1, d));
+    const burnLeft = Math.max(0, C.burn - Math.max(0, m.age - m.drop)), spd = m.vel.length();
+    const ta = C.accel > 0 ? Core.clamp((C.speed - spd) / C.accel, 0, burnLeft) : 0, da = v0 * ta + 0.5 * C.accel * ta * ta;
+    if (ta <= 0) return d / v0;
+    if (d <= da) return (-v0 + Math.sqrt(v0 * v0 + 2 * C.accel * d)) / C.accel;
+    return ta + (d - da) / (v0 + C.accel * ta);
+  },
+
+  /* 미사일 시점 화면: 왼쪽 위에 미사일 정보, 따라가는 미사일의 표적에 마름모, 표적 상자, 체력·경고 */
+  mslView: function (p) {
+    const ctx = Hud.ctx, s = Hud.s, C = CONFIG.hud, m = Cam.msl, P = Hud._p;
+    Hud.targets();
+    Hud.engine(p);
+    Hud.warnings(p.fs);
+    ctx.textAlign = 'left'; ctx.fillStyle = C.color; ctx.strokeStyle = C.color;
+    Hud.font(15, 700); ctx.fillText('MSL CAM', 26 * s, 80 * s);
+    Hud.font(13);
+    if (m && m.alive) {
+      const t = Hud.tti(m), dist = m.target ? m.pos.distanceTo(m.aim) : 0;
+      ctx.fillText(m.C.name + '   M' + (m.vel.length() / 340).toFixed(1) + '   ALT ' + Math.round(m.pos.y * 3.281) + ' FT', 26 * s, 100 * s);
+      ctx.fillText(t >= 0 ? 'TTI ' + t.toFixed(1) + 's   ' + (dist / 1000).toFixed(1) + ' km' : 'NO TARGET', 26 * s, 118 * s);
+      if (m.target && Wep.tAlive(m.target) && Hud.projPt(m.aim, P[4])) {
+        const d = 12 * s;
+        ctx.lineWidth = 2 * s; ctx.strokeStyle = C.warn;
+        ctx.beginPath(); ctx.moveTo(P[4].x, P[4].y - d); ctx.lineTo(P[4].x + d, P[4].y); ctx.lineTo(P[4].x, P[4].y + d); ctx.lineTo(P[4].x - d, P[4].y); ctx.closePath(); ctx.stroke();
+        ctx.lineWidth = 1.5 * s; ctx.strokeStyle = C.color;
+      }
+    } else ctx.fillText('IMPACT', 26 * s, 100 * s);
+    Hud.font(11); ctx.fillText('C: VIEW', 26 * s, 136 * s);
   },
 
   // 프레임마다: 그리기
@@ -80,6 +135,7 @@ const Hud = {
     ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowOffsetX = 1; ctx.shadowOffsetY = 1; ctx.shadowBlur = 0;
     ctx.strokeStyle = C.color; ctx.fillStyle = C.color; ctx.lineWidth = 1.5 * s;
 
+    if (Hud.flashA > 0.004) { ctx.fillStyle = 'rgba(255,236,205,' + Hud.flashA.toFixed(3) + ')'; ctx.fillRect(0, 0, W, H); }
     if (p.hurtT > 0) { ctx.fillStyle = 'rgba(255,40,30,' + (0.35 * p.hurtT / 0.6).toFixed(3) + ')'; ctx.fillRect(0, 0, W, H); ctx.fillStyle = C.color; }
     if (p.dead) {
       const left = Math.max(0, CONFIG.crash.respawn - p.deadT);
@@ -88,6 +144,7 @@ const Hud = {
       ctx.fillStyle = C.color; Hud.font(16); ctx.fillText(left.toFixed(1) + '초 뒤 다시 시작', W / 2, H / 2 + 20 * s);
       return;
     }
+    if (Cam.isMissile()) { Hud.mslView(p); Hud.callout(); return; }
     const fwd = Hud._f.set(0, 0, -1).applyQuaternion(fs.q);
     // 피치 래더는 가운데 영역(속도·고도 테이프 사이, 컴퍼스 아래)에만 그린다
     ctx.save();
@@ -98,6 +155,7 @@ const Hud = {
     Hud.markers(p, fwd);
     Hud.gun();
     Hud.lock(p);
+    Hud.callout();
     Hud.compass(fwd);
     Hud.tapes(fs);
     Hud.engine(p);
@@ -286,6 +344,16 @@ const Hud = {
     if (Wep.dryT > 0 && !S.locked && !S.noWpn) { ctx.fillStyle = C.caution; txt = 'NO LOCK'; }
     ctx.fillText(txt, x, y + R + 18 * s);
     if (Wep.supMsg > 0) { ctx.fillStyle = C.caution; ctx.fillText(Wep.supWhy === 'WAIT' ? 'SUPPORT ' + Math.ceil(Wep.supCool) + 's' : 'SUPPORT: LOCK A SHIP', x, y + R + 34 * s); }
+    // 날아가는 내 미사일 중 마지막 것의 남은 시간. 중거리(레이더 유도)는 가까워지면 스스로 표적을 잡는다 → PITBULL
+    for (let i = Wep.flying.length - 1; i >= 0; i--) {
+      const m = Wep.flying[i];
+      if (m.owner !== 'player') continue;
+      const t = Hud.tti(m);
+      if (t < 0) continue;
+      ctx.fillStyle = C.color; Hud.font(12, 600);
+      ctx.fillText('TTI ' + Math.ceil(t) + (m.type === 'mr' && m.pos.distanceTo(m.aim) < CONFIG.missiles.mr.active ? '  PITBULL' : ''), x, y + R + (Wep.supMsg > 0 ? 50 : 34) * s);
+      break;
+    }
     ctx.restore();
   },
 

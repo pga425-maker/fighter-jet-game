@@ -121,7 +121,7 @@ const Main = {
     const p = Main.player;
     p.dead = true; p.deadT = 0;
     p.deadPos.copy(p.fs.pos);
-    Fx.explode(p.fs.pos, p.lastVel, 1.4);
+    Fx.explode(p.fs.pos, p.lastVel, 1.4, null, { debris: 6 });
     p.jet.root.visible = false;
   },
 

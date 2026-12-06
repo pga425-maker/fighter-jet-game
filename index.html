@@ -305,7 +305,7 @@ const CONFIG = {
   // store: 외부 파일론에 달렸을 때 항력·레이더 반사 배율, skim: 바다 위를 나는 높이 (m. 없으면 공대공)
   missiles: {
     sr: { name: 'SRM', target: 'air', range: [400, 4000], speed: 850, accel: 420, burn: 3, coast: 25, life: 8, maxG: 40, nav: 4, lockTime: 0.8, cone: 12, dmg: 100, fuze: 10, blast: 0.55, store: 0.7 },
-    mr: { name: 'MRM', target: 'air', range: [1000, 15000], speed: 1000, accel: 320, burn: 6, coast: 25, life: 25, maxG: 30, nav: 4, lockTime: 1.5, cone: 8, dmg: 100, fuze: 12, blast: 0.65, store: 1.0 },
+    mr: { name: 'MRM', target: 'air', range: [1000, 15000], speed: 1000, accel: 320, burn: 6, coast: 25, life: 25, maxG: 30, nav: 4, lockTime: 1.5, cone: 8, dmg: 100, fuze: 12, blast: 0.65, store: 1.0, active: 6000 },   // active: 스스로 표적을 잡는 거리 (HUD PITBULL)
     as: { name: 'ASM', target: 'ship', range: [1000, 20000], speed: 280, accel: 90, burn: 999, coast: 0, life: 110, maxG: 12, nav: 3.5, lockTime: 2.0, cone: 8, dmg: 600, fuze: 14, blast: 1.3, store: 1.3, skim: 12 },
     hs: { name: 'HASM', target: 'big', range: [1000, 25000], speed: 260, accel: 80, burn: 999, coast: 0, life: 130, maxG: 10, nav: 3.5, lockTime: 2.5, cone: 6, dmg: 1600, fuze: 18, blast: 1.8, store: 1.8, skim: 10 },
     tlam: { name: 'TLAM', target: 'ship', range: [0, 99999], speed: 300, accel: 0, burn: 999, coast: 0, life: 80, maxG: 8, nav: 3.5, lockTime: 0, cone: 0, dmg: 3000, fuze: 20, blast: 2.4, store: 0, skim: 15,
@@ -339,7 +339,11 @@ const CONFIG = {
     cockpit: [0, 1.0, -5.2],  // 콕핏 시점: 조종사 눈 위치 (몸체 좌표, 캐노피 안)
     fovAB: 9,             // 애프터버너를 켜면 시야각이 이만큼(°) 넓어진다 (속도감)
     fovSpeed: 4,          // 빠를수록 시야각이 조금 넓어진다 (마하 1에서 이만큼)
-    shakeAB: 0.0026, shakeG: 0.0045, shakeStall: 0.007, shakeGun: 0.0011   // 화면 흔들림 세기 (rad)
+    shakeAB: 0.0026, shakeG: 0.0045, shakeStall: 0.007, shakeGun: 0.0011,  // 화면 흔들림 세기 (rad)
+    // 폭발 충격파: 거리 ÷ 음속 뒤에 도착한다. 세기 = shakeBlast × 크기 × (60m ÷ 거리)^1.4, 최대 blastMax
+    sound: 343, shakeBlast: 0.012, blastMax: 0.03, blastDecay: 5,
+    // 미사일 시점: 미사일 뒤 거리·위 높이·옆(m) (불꽃에 가리지 않게 살짝 위·옆), 터진 뒤 폭발을 보여 주는 시간(초)
+    mslDist: 10, mslHeight: 2.6, mslSide: 1.6, mslHold: 1.5
   },
 
   crash: { respawn: 3.5 }, // 추락 뒤 다시 시작까지 (초)
@@ -1010,7 +1014,7 @@ const Clouds = {
 };
 /* ==========================================================================
  * 효과(Fx): 날개 끝 베이퍼 같은 꼬리 리본, 파티클 풀(불꽃·연기·물보라), 폭발
- * 예광탄 줄(Streaks), 기관총 불꽃·피격 불티·물보라 (미사일 연기 트레일은 Phase 2-3에서 더한다)
+ * 예광탄 줄(Streaks), 기관총 불꽃·피격 불티·물보라, 미사일 연기, 연기 꼬리를 끄는 파편
  * ========================================================================== */
 const Fx = {
   trails: [],
@@ -1304,48 +1308,122 @@ const Fx = {
   },
 
   /* ---------- 폭발 ----------
-   * p: 위치, v: 폭발한 물체의 속도(파편이 그 방향으로 쏠린다), size: 크기 배율 (전투기 1)
-   * 바다 가까이(water)면 물기둥·물보라가 함께 솟는다 */
-  explode: function (p, v, size) {
-    size = size || 1;
+   * p: 위치, v: 폭발한 물체의 속도(불덩이·연기가 그 방향으로 조금 쏠린다), size: 크기 배율 (전투기 1)
+   * kind: 'air' 공중 폭발 / 'hit' 배 같은 단단한 곳에 맞음 / 'water' 바다에 떨어짐. 안 주면 높이 25m 아래는 water
+   * o: { debris: 불붙은 파편 수, quake: false면 화면을 흔들지 않는다 }
+   * 실제 모습을 따른다:
+   *  - 섬광: 아주 짧고(0.05~0.1초) 아주 밝다
+   *  - 불덩이: 공중 폭발은 0.3~0.6초로 짧고 작다. 배에 맞으면 크고 오래 타며 위로 말려 올라간다
+   *  - 연기: 공중 폭발 뒤에는 검은 연기 구름이 제자리에 오래(10초 넘게) 남아 회색으로 옅어진다. 배는 검은 기둥으로 솟는다
+   *  - 큰 폭발은 습한 공기에서 하얀 응결 구름(충격파)이 순간 번졌다 사라진다
+   *  - 바다: 가늘고 높은 물기둥 + 왕관처럼 튀는 물보라 + 바닥에 퍼지는 물안개 고리
+   *  - 충격파(화면 흔들림)는 빛보다 늦게 온다: 거리 ÷ 음속(343m/s) 뒤 (Cam.blast) */
+  explode: function (p, v, size, kind, o) {
+    size = size || 1; o = o || {};
+    kind = kind || (p.y < 25 ? 'water' : 'air');
     const F = Fx.pools.fire, S = Fx.pools.smoke, R = Core.rnd;
-    const vx = v ? v.x * 0.25 : 0, vy = v ? v.y * 0.25 : 0, vz = v ? v.z * 0.25 : 0;
-    const water = p.y < 25, n = function (c) { return Math.round(c * Fx.k); };
-    // 번쩍이는 불덩이
-    for (let i = 0, m = n(46); i < m; i++) {
-      const d = Fx._dir(), sp = (8 + R() * 34) * size;
-      F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx + d[0] * sp, vy: vy + (water ? Math.abs(d[1]) * 0.8 : d[1]) * sp, vz: vz + d[2] * sp,
-        life: 0.45 + R() * 0.75, s0: (3 + R() * 3) * size, s1: (9 + R() * 8) * size, drag: 2.2, rise: 3,
-        c0: [5.0, 4.2, 2.6, 1.0], c1: [3.2, 1.2, 0.25, 0.85], c2: [0.6, 0.12, 0.02, 0] });
+    const vx = v ? v.x : 0, vy = v ? v.y : 0, vz = v ? v.z : 0;
+    const n = function (c) { return Math.max(1, Math.round(c * Fx.k)); };
+    const air = kind === 'air', hit = kind === 'hit', water = kind === 'water';
+    // 섬광: 한가운데 하얗게, 둘레에 넓고 옅은 빛
+    F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx * 0.3, vy: vy * 0.3, vz: vz * 0.3, life: 0.07, s0: 16 * size, s1: 6 * size, c0: [9, 8, 6, 1], c1: [6, 4, 2, 0.8], c2: [2, 0.8, 0.2, 0] });
+    F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx * 0.3, vy: vy * 0.3, vz: vz * 0.3, life: 0.16, s0: 45 * size, s1: 30 * size, c0: [1.6, 1.3, 0.9, 0.45], c1: [0.9, 0.5, 0.2, 0.2], c2: [0.3, 0.1, 0.02, 0] });
+    // 불덩이: 처음엔 빠르게 부풀었다가 공기에 막혀 멈추고, 하얀 노랑 → 주황 → 검붉게 식는다
+    const fb = air ? 24 : hit ? 40 : 10, k0 = air ? 0.15 : 0.05;
+    for (let i = 0, m = n(fb); i < m; i++) {
+      const d = Fx._dir(), sp = (air ? 10 + R() * 26 : 8 + R() * 22) * size;
+      F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx * k0 + d[0] * sp, vy: vy * k0 + (hit ? Math.abs(d[1]) * 0.6 + 0.3 : d[1]) * sp, vz: vz * k0 + d[2] * sp,
+        life: air ? 0.28 + R() * 0.35 : hit ? 0.8 + R() * 1.0 : 0.15 + R() * 0.15,
+        s0: (air ? 2.2 : 3.5) * size * (0.7 + R() * 0.6), s1: (air ? 7 : 12) * size * (0.7 + R() * 0.6), drag: air ? 4.5 : 2.2, rise: hit ? 10 : 2,
+        c0: [7.0, 5.6, 3.2, 1.0], c1: [4.2, 1.5, 0.3, 0.9], c2: [0.7, 0.12, 0.02, 0] });
     }
-    // 불티 (작고 빠르게 날아가며 떨어진다)
-    for (let i = 0, m = n(30); i < m; i++) {
-      const d = Fx._dir(), sp = (30 + R() * 55) * size;
-      F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx + d[0] * sp, vy: vy + (d[1] * 0.5 + 0.6) * sp, vz: vz + d[2] * sp,
-        life: 0.8 + R() * 1.0, s0: 0.9 * size, s1: 0.4 * size, drag: 0.9, grav: 9.8,
-        c0: [4.0, 2.6, 1.0, 1.0], c1: [2.4, 0.9, 0.2, 0.9], c2: [0.8, 0.2, 0.05, 0] });
+    // 불티: 빠르게 흩어지며 떨어지는 작은 불똥
+    for (let i = 0, m = n(water ? 6 : 22); i < m; i++) {
+      const d = Fx._dir(), sp = (40 + R() * 80) * Math.sqrt(size);
+      F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx * k0 + d[0] * sp, vy: vy * k0 + (hit ? Math.abs(d[1]) * 0.8 + 0.2 : d[1]) * sp, vz: vz * k0 + d[2] * sp,
+        life: 0.5 + R() * 0.9, s0: 0.7, s1: 0.25, drag: 1.4, grav: 9.8,
+        c0: [6, 3.8, 1.4, 1.0], c1: [3.2, 1.1, 0.2, 0.9], c2: [0.8, 0.2, 0.05, 0] });
     }
-    // 검은 연기
-    for (let i = 0, m = n(34); i < m; i++) {
-      const d = Fx._dir(), sp = (4 + R() * 14) * size;
-      S.spawn({ x: p.x + d[0] * 3 * size, y: p.y + Math.abs(d[1]) * 3 * size, z: p.z + d[2] * 3 * size, vx: vx * 0.5 + d[0] * sp, vy: Math.abs(d[1]) * sp + 3, vz: vz * 0.5 + d[2] * sp,
-        life: 3.5 + R() * 3.0, s0: (5 + R() * 4) * size, s1: (20 + R() * 16) * size, drag: 0.8, rise: 2.2,
-        c0: [0.08, 0.07, 0.06, 0.0], c1: [0.06, 0.055, 0.05, 0.75], c2: [0.10, 0.10, 0.10, 0] });
+    if (air) {
+      // 검은 연기 구름: 불덩이 자리에서 생겨 금방 멈추고, 아주 천천히 부풀며 오래 남는다. 검정 → 짙은 회갈색 → 옅은 회색
+      for (let i = 0, m = n(20); i < m; i++) {
+        const d = Fx._dir(), sp = (6 + R() * 16) * size, r = R() * 3 * size;
+        S.spawn({ x: p.x + d[0] * r, y: p.y + d[1] * r, z: p.z + d[2] * r, vx: vx * 0.12 + d[0] * sp, vy: vy * 0.12 + d[1] * sp, vz: vz * 0.12 + d[2] * sp,
+          life: 9 + R() * 6, s0: (3 + R() * 2) * size, s1: (16 + R() * 10) * size, drag: 3.2, rise: 0.5,
+          c0: [0.05, 0.045, 0.04, 0.55], c1: [0.09, 0.08, 0.07, 0.8], c2: [0.42, 0.42, 0.43, 0] });
+      }
     }
-    if (!water) return;
-    // 물기둥 (위로 솟았다가 떨어진다)
-    for (let i = 0, m = n(60); i < m; i++) {
-      const a = R() * Math.PI * 2, r = R() * 4 * size, sp = (14 + R() * 30) * size;
-      S.spawn({ x: p.x + Math.cos(a) * r, y: 1, z: p.z + Math.sin(a) * r, vx: Math.cos(a) * sp * 0.25 + vx * 0.3, vy: sp, vz: Math.sin(a) * sp * 0.25 + vz * 0.3,
-        life: 1.6 + R() * 1.4, s0: (2 + R() * 2) * size, s1: (7 + R() * 7) * size, drag: 0.6, grav: 9.8,
-        c0: [0.95, 0.97, 1.0, 0.9], c1: [0.85, 0.9, 0.95, 0.7], c2: [0.8, 0.85, 0.9, 0] });
+    if (hit) {
+      // 검은 연기 기둥: 불덩이를 따라 위로 말려 올라가 넓게 퍼진다
+      for (let i = 0, m = n(30); i < m; i++) {
+        const d = Fx._dir(), sp = (4 + R() * 10) * size;
+        S.spawn({ x: p.x + d[0] * 4 * size, y: p.y + Math.abs(d[1]) * 3 * size, z: p.z + d[2] * 4 * size, vx: d[0] * sp, vy: 6 + Math.abs(d[1]) * sp * 1.5, vz: d[2] * sp,
+          life: 7 + R() * 6, s0: (5 + R() * 4) * size, s1: (24 + R() * 18) * size, drag: 0.9, rise: 3.5,
+          c0: [0.05, 0.045, 0.04, 0.3], c1: [0.06, 0.055, 0.05, 0.85], c2: [0.25, 0.25, 0.26, 0] });
+      }
     }
-    // 물안개 고리
-    for (let i = 0, m = n(26); i < m; i++) {
-      const a = (i / m) * Math.PI * 2, sp = (9 + R() * 6) * size;
-      S.spawn({ x: p.x, y: 1.5, z: p.z, vx: Math.cos(a) * sp, vy: 1 + R() * 2, vz: Math.sin(a) * sp,
-        life: 2.5 + R() * 1.5, s0: 4 * size, s1: (16 + R() * 8) * size, drag: 1.1,
-        c0: [0.9, 0.93, 0.96, 0.55], c1: [0.85, 0.89, 0.93, 0.35], c2: [0.8, 0.85, 0.9, 0] });
+    if (size >= 1.2 && !water) {
+      // 응결 구름: 충격파가 지나가며 순간 하얗게 번졌다가 바로 사라진다
+      S.spawn({ x: p.x, y: p.y, z: p.z, life: 0.22, s0: 6 * size, s1: 55 * size, c0: [0.95, 0.96, 0.98, 0.35], c1: [0.95, 0.96, 0.98, 0.18], c2: [0.95, 0.96, 0.98, 0] });
+    }
+    if (water || (hit && p.y < 3)) {                       // 배는 물에 닿는 높이에 맞았을 때만
+      const ws = water ? size : size * 0.5;
+      // 물기둥: 가늘고 높게 솟았다가 무너진다
+      for (let i = 0, m = n(46); i < m; i++) {
+        const a = R() * Math.PI * 2, r = R() * 2.5 * ws, sp = (20 + R() * 45) * ws, out = 0.08 + R() * 0.12;
+        S.spawn({ x: p.x + Math.cos(a) * r, y: 1, z: p.z + Math.sin(a) * r, vx: Math.cos(a) * sp * out, vy: sp, vz: Math.sin(a) * sp * out,
+          life: 1.8 + R() * 1.6, s0: (1.6 + R() * 1.6) * ws, s1: (6 + R() * 6) * ws, drag: 0.35, grav: 9.8,
+          c0: [0.96, 0.98, 1.0, 0.95], c1: [0.88, 0.92, 0.96, 0.75], c2: [0.82, 0.86, 0.9, 0] });
+      }
+      // 왕관 물보라: 비스듬히 바깥으로 튀어 떨어진다
+      for (let i = 0, m = n(22); i < m; i++) {
+        const a = R() * Math.PI * 2, sp = (12 + R() * 16) * ws;
+        S.spawn({ x: p.x, y: 1, z: p.z, vx: Math.cos(a) * sp, vy: sp * (0.9 + R() * 0.6), vz: Math.sin(a) * sp,
+          life: 1.3 + R() * 0.8, s0: 1.2 * ws, s1: (4 + R() * 3) * ws, drag: 0.4, grav: 9.8,
+          c0: [0.95, 0.97, 1.0, 0.8], c1: [0.88, 0.92, 0.96, 0.55], c2: [0.85, 0.88, 0.92, 0] });
+      }
+      // 바닥 물안개 고리: 물기둥이 무너지며 바다 위로 낮게 퍼진다
+      for (let i = 0, m = n(24); i < m; i++) {
+        const a = (i / m) * Math.PI * 2, sp = (7 + R() * 5) * ws;
+        S.spawn({ x: p.x, y: 2, z: p.z, vx: Math.cos(a) * sp, vy: 0.5 + R(), vz: Math.sin(a) * sp,
+          life: 3.5 + R() * 2, s0: 4 * ws, s1: (18 + R() * 8) * ws, drag: 0.7,
+          c0: [0.9, 0.93, 0.96, 0.0], c1: [0.86, 0.9, 0.94, 0.45], c2: [0.82, 0.86, 0.9, 0] });
+      }
+    }
+    // 불붙은 파편: 연기 꼬리를 끌며 포물선으로 떨어진다
+    if (o.debris) Fx.debris(p, v, o.debris, size, hit);
+    if (o.quake !== false && typeof Cam !== 'undefined') Cam.blast(p, size);
+  },
+
+  /* ---------- 파편 ----------
+   * 격추된 기체·맞은 배에서 튀는 조각 (한꺼번에 32개까지). 조각 하나가 날아가며 0.07초마다 연기(타는 동안은 불꽃도)를 남긴다 */
+  bits: [],
+  debris: function (p, v, count, size, up) {
+    const R = Core.rnd;
+    for (let i = 0, m = Math.max(1, Math.round(count * Fx.k)); i < m; i++) {
+      if (Fx.bits.length >= 32) break;
+      const d = Fx._dir(), sp = (14 + R() * 26) * Math.sqrt(size);
+      Fx.bits.push({ x: p.x, y: p.y, z: p.z, vx: (v ? v.x * 0.6 : 0) + d[0] * sp, vy: (v ? v.y * 0.6 : 0) + (up ? Math.abs(d[1]) * 0.8 + 0.5 : d[1] + 0.15) * sp,
+        vz: (v ? v.z * 0.6 : 0) + d[2] * sp, age: 0, life: 3 + R() * 3, burn: 1.5 + R() * 2.5, puff: 0, s: 0.8 + R() * 0.8 });
+    }
+  },
+  _bits: function (dt) {
+    const F = Fx.pools.fire, S = Fx.pools.smoke, R = Core.rnd;
+    for (let i = Fx.bits.length - 1; i >= 0; i--) {
+      const b = Fx.bits[i], k = Math.exp(-0.25 * dt);
+      b.age += dt;
+      b.vx *= k; b.vz *= k; b.vy = b.vy * k - 9.8 * dt;
+      b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+      if (b.y < 0.5) { Fx.splash({ x: b.x, y: 0, z: b.z }); Fx.bits.splice(i, 1); continue; }
+      if (b.age > b.life) { Fx.bits.splice(i, 1); continue; }
+      b.puff -= dt;
+      if (b.puff > 0) continue;
+      b.puff = 0.07;
+      const fade = 1 - b.age / b.life;
+      S.spawn({ x: b.x, y: b.y, z: b.z, vx: b.vx * 0.1, vy: b.vy * 0.1 + 1, vz: b.vz * 0.1, life: 1.4 + R() * 0.9, s0: 1.0 * b.s, s1: (4.5 + R() * 3) * b.s, drag: 1.2, rise: 0.8,
+        c0: [0.06, 0.055, 0.05, 0.75 * fade], c1: [0.1, 0.095, 0.09, 0.55 * fade], c2: [0.35, 0.35, 0.36, 0] });
+      if (b.age < b.burn) F.spawn({ x: b.x, y: b.y, z: b.z, vx: b.vx * 0.5, vy: b.vy * 0.5, vz: b.vz * 0.5, life: 0.12, s0: 1.3 * b.s, s1: 0.5 * b.s,
+        c0: [6, 3.6, 1.2, 1], c1: [3.5, 1.2, 0.2, 0.8], c2: [0.8, 0.2, 0.05, 0] });
     }
   },
 
@@ -1354,6 +1432,7 @@ const Fx = {
     const dt = Math.max(0, Math.min(0.1, t - Fx.lastT));
     Fx.lastT = t;
     for (let i = 0; i < Fx.trails.length; i++) Fx.trails[i].update(t, cam);
+    if (dt > 0) Fx._bits(dt);
     // 점 크기 환산: 화면 높이(px) ÷ (2·tan(시야각/2)) → 1m가 1m 거리에서 몇 px인지
     const c = World.camera, h = World.renderer.domElement.height;
     const scale = h / (2 * Math.tan(c.fov * Core.DEG / 2));
@@ -2413,8 +2492,9 @@ const Wep = {
     Wep.lead.on = false; Wep.lead.t = null;
     Wep.unlock(); Wep.refireT = 0; Wep.seek.dir.set(0, 0, -1);    // 다시 시작: 락온 원도 기수(처음 방향) 자리로
     // 미사일: 날아가던 것은 치우고(연기 꼬리는 제 수명만큼 남는다), 토마호크 쿨다운도 처음부터
-    for (let i = 0; i < Wep.flying.length; i++) { const m = Wep.flying[i]; World.scene.remove(m.mesh); if (m.trail) m.trail.owner = null; }
+    for (let i = 0; i < Wep.flying.length; i++) { const m = Wep.flying[i]; m.alive = false; World.scene.remove(m.mesh); if (m.trail) m.trail.owner = null; }
     Wep.flying.length = 0;
+    Cam.msl = null;
     Wep.supCool = 0; Wep.supMsg = 0; Wep.dryT = 0;
   },
 
@@ -2658,7 +2738,7 @@ const Wep = {
     m.mesh.quaternion.setFromUnitVectors(Wep._fwd0, Wep._h.copy(m.vel).normalize());
     const tail = Wep._o.copy(m.pos).addScaledVector(Wep._h, -Jet.MISSILES[m.type].len * 0.5);
     if (motor) Fx.pools.fire.spawn({ x: tail.x, y: tail.y, z: tail.z, vx: m.vel.x * 0.9, vy: m.vel.y * 0.9, vz: m.vel.z * 0.9, life: 0.05,
-      s0: C.skim ? 0.5 : 1.0, s1: 0.3, c0: [5, 3.6, 1.6, 1], c1: [3.5, 1.4, 0.3, 0.8], c2: [1, 0.3, 0.05, 0] });
+      s0: C.skim ? 0.45 : 0.7, s1: 0.25, c0: [5, 3.6, 1.6, 1], c1: [3.5, 1.4, 0.3, 0.8], c2: [1, 0.3, 0.05, 0] });
     if (m.trail && m.step % 3 === 0) m.trail.push(tail, motor ? (C.skim ? 0.22 : 1) : 0, Main.simTime);
 
     // 신관
@@ -2688,12 +2768,19 @@ const Wep = {
     m.alive = false;
     World.scene.remove(m.mesh);
     if (m.trail) m.trail.owner = null;
-    Fx.explode(m.pos, m.vel, m.C.blast);
+    // 폭발 모양: 배에 맞으면 'hit', 바다 가까이에서 안 맞고 터지면 'water', 나머지는 공중 폭발
+    const ship = victim && !Wep.isPlayer(victim) && victim.kind !== 'air';
+    Fx.explode(m.pos, m.vel, m.C.blast, ship ? 'hit' : (!victim && m.pos.y < 25) ? 'water' : 'air', { debris: ship ? 4 : 0 });
     let dmg = 0;
     if (victim) {
       dmg = m.C.dmg * mul;
       if (Wep.isPlayer(victim)) Main.hurt(dmg, m.pos);
-      else { victim.flash = 0.3; Targets.damage(victim, dmg, m.pos); }
+      else {
+        victim.flash = 0.3;
+        const killed = Targets.damage(victim, dmg, m.pos);
+        // 대함 무기가 배에 맞으면 'SPLASH'(무기 명중). 공중 표적은 격추됐을 때만 (Targets.damage가 알린다)
+        if (ship && !killed && m.owner !== 'enemy') Hud.call('SPLASH', victim.name + ' HIT');
+      }
     }
     const pl = Main.player;
     if (pl && !pl.dead && victim !== pl && pl.fs.pos.distanceTo(m.pos) - CONFIG.player.bodyR < m.C.fuze) Main.hurt(m.C.dmg * CONFIG.proxMul, m.pos);
@@ -3016,6 +3103,11 @@ const Targets = {
       Targets.wake(t, dt);
     } else {
       t.dying += dt;
+      while (t.secondary && t.secondary.length && t.dying >= t.secondary[0]) {
+        t.secondary.shift();
+        const L = big ? 100 : 45, R = Core.rnd;
+        Fx.explode(Targets.local(t, (R() * 2 - 1) * 5, 8 + R() * 6, (R() * 2 - 1) * L, Targets._w), null, (big ? 1.6 : 1.1) * (0.7 + R() * 0.6), 'hit', { debris: 2 });
+      }
       const u = Core.clamp(t.dying / C.sinkTime, 0, 1);
       t.vel.multiplyScalar(Math.exp(-0.5 * dt));
       t.pos.addScaledVector(t.vel, dt);
@@ -3127,15 +3219,16 @@ const Targets = {
     if (t.hp > 0) return false;
     t.hp = 0; t.alive = false; t.dying = 0;
     Targets.kills++;
+    Hud.call('SPLASH', t.name + (t.kind === 'air' ? ' DESTROYED' : ' SUNK'));
     if (t.kind === 'air') {
-      Fx.explode(t.pos, t.vel, 0.9);
+      Fx.explode(t.pos, t.vel, 0.9, 'air', { debris: 7 });
       t.root.visible = false;
       t.dying = 1;
     } else {
-      // 배: 맞은 곳과 배 몇 군데에서 연달아 폭발
-      const big = t.kind === 'big', L = big ? 100 : 45;
-      Fx.explode(at || t.pos, null, big ? 3 : 2);
-      for (let k = 0; k < 2; k++) Fx.explode(Targets.local(t, 0, 10, (Core.rnd() * 2 - 1) * L, Targets._w), null, big ? 2.4 : 1.6);
+      // 배: 맞은 곳에서 큰 폭발, 그 뒤 몇 초에 걸쳐 배 여기저기서 2차 폭발 (탄약·연료가 차례로 터진다)
+      const big = t.kind === 'big';
+      Fx.explode(at || t.pos, null, big ? 3 : 2, 'hit', { debris: big ? 9 : 6 });
+      t.secondary = big ? [0.7, 1.6, 2.4, 3.9, 5.5] : [0.6, 1.5, 2.9];
     }
     return true;
   },
@@ -3199,11 +3292,16 @@ const Radar = {
  * - 기관총: 리드 조준원(기수 표시를 여기에 맞추고 쏜다), 왼쪽 아래 GUN 열 게이지, 과열 경고
  * - 미사일: 락온 원(표적에 미끄러져 붙음, 락온 진행 호, LOCK이면 빨강), 쓸 미사일·남은 수, NO WPN, 토마호크 상태·도착 시간
  * - 내 기체 체력(HULL), 맞으면 화면이 붉게 번쩍인다
+ * - 격추·명중 알림: 실제 무전 용어 SPLASH (공중 표적은 격추됐을 때, 배는 대함 무기가 맞았을 때), 가까운 폭발은 섬광으로 화면이 순간 밝아진다
+ * - 날아가는 내 미사일의 남은 시간(TTI). 중거리(레이더) 미사일이 스스로 표적을 잡는 거리에 들면 PITBULL
+ * - 미사일 시점(C): 미사일 정보·표적 상자·체력·경고만 그린다
  * 방향이 있는 표시는 '월드 방향 → 카메라로 투영'해서 그리므로 3인칭·콕핏 어디서나 맞는 자리에 온다
  * ========================================================================== */
 const Hud = {
   cv: null, ctx: null, W: 0, H: 0, dpr: 1, s: 1,
   black: 0, red: 0,      // 블랙아웃·레드아웃 정도 (0~1)
+  flashA: 0,             // 폭발 섬광 밝기 (Cam.blast가 올린다)
+  callText: '', callSub: '', callT: 0,   // SPLASH 같은 알림
   gfxKey: '',
   env: new Array(36),
   FONT: 'Bahnschrift,"DIN Alternate","Roboto Condensed","Arial Narrow","Noto Sans KR",sans-serif',
@@ -3239,10 +3337,60 @@ const Hud = {
   // 고정 간격마다 (게임 시간): 블랙아웃·레드아웃은 높은 G를 오래 버틸수록 차오르고, 풀면 천천히 돌아온다
   step: function (dt, p) {
     const C = CONFIG.hud;
+    Hud.flashA = Math.max(0, Hud.flashA - dt * 4);
+    Hud.callT = Math.max(0, Hud.callT - dt);
     if (p.dead) { Hud.black = Math.max(0, Hud.black - dt * 2); Hud.red = Math.max(0, Hud.red - dt * 2); return; }
     const g = p.fs.gShow;
     Hud.black = Core.clamp(Hud.black + (g > C.gTol ? (g - C.gTol) * C.gRate : -C.gRecover) * dt, 0, 1);
     Hud.red = Core.clamp(Hud.red + (g < C.gTolNeg ? (C.gTolNeg - g) * C.gRate * 1.5 : -C.gRecover) * dt, 0, 1);
+  },
+
+  // 알림 한 줄 (sub: 아래 작은 글씨). 2.2초 동안 보인다
+  call: function (text, sub) { Hud.callText = text; Hud.callSub = sub || ''; Hud.callT = 2.2; },
+
+  callout: function () {
+    if (Hud.callT <= 0) return;
+    const ctx = Hud.ctx, s = Hud.s, a = Math.min(1, Hud.callT / 0.4);
+    ctx.save(); ctx.globalAlpha = a; ctx.textAlign = 'center'; ctx.fillStyle = CONFIG.hud.color;
+    Hud.font(26, 700); ctx.fillText(Hud.callText, Hud.W / 2, Hud.H * 0.25);
+    if (Hud.callSub) { Hud.font(13); ctx.fillText(Hud.callSub, Hud.W / 2, Hud.H * 0.25 + 20 * s); }
+    ctx.restore();
+  },
+
+  /* 미사일 하나의 남은 시간(초). 표적이 없으면 -1
+   * 다가가는 속도로 나누되, 엔진이 타는 동안은 최고 속도까지 빨라지는 것을 넣어 푼다 (d = v·t + ½·a·t²) */
+  tti: function (m) {
+    if (!m.target || !Wep.tAlive(m.target)) return -1;
+    const C = m.C, r = Hud._a.copy(m.aim).sub(m.pos), d = r.length();
+    const v0 = Math.max(30, -Hud._b.copy(Wep.tVel(m.target)).sub(m.vel).dot(r) / Math.max(1, d));
+    const burnLeft = Math.max(0, C.burn - Math.max(0, m.age - m.drop)), spd = m.vel.length();
+    const ta = C.accel > 0 ? Core.clamp((C.speed - spd) / C.accel, 0, burnLeft) : 0, da = v0 * ta + 0.5 * C.accel * ta * ta;
+    if (ta <= 0) return d / v0;
+    if (d <= da) return (-v0 + Math.sqrt(v0 * v0 + 2 * C.accel * d)) / C.accel;
+    return ta + (d - da) / (v0 + C.accel * ta);
+  },
+
+  /* 미사일 시점 화면: 왼쪽 위에 미사일 정보, 따라가는 미사일의 표적에 마름모, 표적 상자, 체력·경고 */
+  mslView: function (p) {
+    const ctx = Hud.ctx, s = Hud.s, C = CONFIG.hud, m = Cam.msl, P = Hud._p;
+    Hud.targets();
+    Hud.engine(p);
+    Hud.warnings(p.fs);
+    ctx.textAlign = 'left'; ctx.fillStyle = C.color; ctx.strokeStyle = C.color;
+    Hud.font(15, 700); ctx.fillText('MSL CAM', 26 * s, 80 * s);
+    Hud.font(13);
+    if (m && m.alive) {
+      const t = Hud.tti(m), dist = m.target ? m.pos.distanceTo(m.aim) : 0;
+      ctx.fillText(m.C.name + '   M' + (m.vel.length() / 340).toFixed(1) + '   ALT ' + Math.round(m.pos.y * 3.281) + ' FT', 26 * s, 100 * s);
+      ctx.fillText(t >= 0 ? 'TTI ' + t.toFixed(1) + 's   ' + (dist / 1000).toFixed(1) + ' km' : 'NO TARGET', 26 * s, 118 * s);
+      if (m.target && Wep.tAlive(m.target) && Hud.projPt(m.aim, P[4])) {
+        const d = 12 * s;
+        ctx.lineWidth = 2 * s; ctx.strokeStyle = C.warn;
+        ctx.beginPath(); ctx.moveTo(P[4].x, P[4].y - d); ctx.lineTo(P[4].x + d, P[4].y); ctx.lineTo(P[4].x, P[4].y + d); ctx.lineTo(P[4].x - d, P[4].y); ctx.closePath(); ctx.stroke();
+        ctx.lineWidth = 1.5 * s; ctx.strokeStyle = C.color;
+      }
+    } else ctx.fillText('IMPACT', 26 * s, 100 * s);
+    Hud.font(11); ctx.fillText('C: VIEW', 26 * s, 136 * s);
   },
 
   // 프레임마다: 그리기
@@ -3270,6 +3418,7 @@ const Hud = {
     ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowOffsetX = 1; ctx.shadowOffsetY = 1; ctx.shadowBlur = 0;
     ctx.strokeStyle = C.color; ctx.fillStyle = C.color; ctx.lineWidth = 1.5 * s;
 
+    if (Hud.flashA > 0.004) { ctx.fillStyle = 'rgba(255,236,205,' + Hud.flashA.toFixed(3) + ')'; ctx.fillRect(0, 0, W, H); }
     if (p.hurtT > 0) { ctx.fillStyle = 'rgba(255,40,30,' + (0.35 * p.hurtT / 0.6).toFixed(3) + ')'; ctx.fillRect(0, 0, W, H); ctx.fillStyle = C.color; }
     if (p.dead) {
       const left = Math.max(0, CONFIG.crash.respawn - p.deadT);
@@ -3278,6 +3427,7 @@ const Hud = {
       ctx.fillStyle = C.color; Hud.font(16); ctx.fillText(left.toFixed(1) + '초 뒤 다시 시작', W / 2, H / 2 + 20 * s);
       return;
     }
+    if (Cam.isMissile()) { Hud.mslView(p); Hud.callout(); return; }
     const fwd = Hud._f.set(0, 0, -1).applyQuaternion(fs.q);
     // 피치 래더는 가운데 영역(속도·고도 테이프 사이, 컴퍼스 아래)에만 그린다
     ctx.save();
@@ -3288,6 +3438,7 @@ const Hud = {
     Hud.markers(p, fwd);
     Hud.gun();
     Hud.lock(p);
+    Hud.callout();
     Hud.compass(fwd);
     Hud.tapes(fs);
     Hud.engine(p);
@@ -3476,6 +3627,16 @@ const Hud = {
     if (Wep.dryT > 0 && !S.locked && !S.noWpn) { ctx.fillStyle = C.caution; txt = 'NO LOCK'; }
     ctx.fillText(txt, x, y + R + 18 * s);
     if (Wep.supMsg > 0) { ctx.fillStyle = C.caution; ctx.fillText(Wep.supWhy === 'WAIT' ? 'SUPPORT ' + Math.ceil(Wep.supCool) + 's' : 'SUPPORT: LOCK A SHIP', x, y + R + 34 * s); }
+    // 날아가는 내 미사일 중 마지막 것의 남은 시간. 중거리(레이더 유도)는 가까워지면 스스로 표적을 잡는다 → PITBULL
+    for (let i = Wep.flying.length - 1; i >= 0; i--) {
+      const m = Wep.flying[i];
+      if (m.owner !== 'player') continue;
+      const t = Hud.tti(m);
+      if (t < 0) continue;
+      ctx.fillStyle = C.color; Hud.font(12, 600);
+      ctx.fillText('TTI ' + Math.ceil(t) + (m.type === 'mr' && m.pos.distanceTo(m.aim) < CONFIG.missiles.mr.active ? '  PITBULL' : ''), x, y + R + (Wep.supMsg > 0 ? 50 : 34) * s);
+      break;
+    }
     ctx.restore();
   },
 
@@ -3958,25 +4119,55 @@ const Input = {
   }
 };
 /* ==========================================================================
- * 카메라: 3인칭 추격 / 콕핏 (C로 바꾼다. 미사일 시점은 Phase 2에서 더한다)
+ * 카메라: 3인칭 추격 / 콕핏 / 미사일 (C로 바꾼다. 날아가는 내 미사일이 없으면 미사일 시점은 건너뛴다)
+ * - 미사일 시점: 마지막에 쏜 미사일(토마호크 포함) 뒤를 따라간다. 터지면 그 자리에서 폭발을 mslHold초 보여 주고,
+ *   다른 미사일이 날고 있으면 그것으로, 없으면 원래 시점으로 돌아간다
+ * - 폭발 충격파: 빛(섬광)은 바로, 흔들림은 거리 ÷ 음속 뒤에 온다
  * - 마우스 에임: 3인칭 카메라는 조준 방향을 보고, 수평선은 늘 수평이다 (기체가 화면 안에서 기울며 돈다)
  * - 직접 조종: 카메라가 기체 뒤에 붙어 기체와 함께 기운다 (살짝 늦게 따라와 움직임이 느껴진다)
  * - 애프터버너·빠른 속도에서 시야각이 넓어지고, 애프터버너·높은 G·실속에서 화면이 흔들린다
  * - 추락하면 폭발 지점을 천천히 돌며 비춘다
  * ========================================================================== */
 const Cam = {
-  VIEWS: ['chase', 'cockpit'],
+  VIEWS: ['chase', 'cockpit', 'missile'],
+  msl: null,             // 미사일 시점이 따라가는 미사일
+  mslHold: 0,            // 터진 뒤 폭발을 보여 주는 남은 시간
+  prevView: 0,           // 미사일 시점 전에 보던 시점
+  quakes: [],            // 오는 중인 충격파 { t: 도착까지 남은 시간, amp }
+  quake: 0,              // 지금 흔들림 세기 (rad)
+  lastSim: 0,
   view: 0,
   ready: false,           // false면 다음 프레임에 부드럽게 따라가지 않고 바로 자리를 잡는다
   dir: new THREE.Vector3(0, 0, -1),
   up: new THREE.Vector3(0, 1, 0),
   fov: CONFIG.render.fov,
   orbit: 0,
-  _a: new THREE.Vector3(), _b: new THREE.Vector3(), _c: new THREE.Vector3(), _p: new THREE.Vector3(),
+  _a: new THREE.Vector3(), _b: new THREE.Vector3(), _c: new THREE.Vector3(), _p: new THREE.Vector3(), _v: new THREE.Vector3(),
 
   next: function () {
-    Cam.view = (Cam.view + 1) % Cam.VIEWS.length;
+    let v = (Cam.view + 1) % Cam.VIEWS.length;
+    if (Cam.VIEWS[v] === 'missile') {
+      if (Cam.pickMissile()) { Cam.prevView = Cam.view; Cam.mslHold = 0; } else v = 0;
+    }
+    Cam.view = v;
     Cam.ready = false;
+  },
+  isMissile: function () { return Cam.VIEWS[Cam.view] === 'missile'; },
+
+  // 가장 마지막에 쏜 내 미사일(적 미사일 제외)
+  pickMissile: function () {
+    Cam.msl = null;
+    for (let i = Wep.flying.length - 1; i >= 0; i--) { const m = Wep.flying[i]; if (m.alive && m.owner !== 'enemy') { Cam.msl = m; break; } }
+    return Cam.msl;
+  },
+
+  // 폭발 하나: 화면 흔들림은 소리 속도로 늦게, 섬광은 바로 (보이는 곳이면)
+  blast: function (p, size) {
+    const C = CONFIG.camera, cam = World.camera, d = cam.position.distanceTo(p);
+    const amp = Math.min(C.blastMax, C.shakeBlast * size * Math.pow(60 / Math.max(60, d), 1.4));
+    if (amp > 0.0003) { if (Cam.quakes.length >= 8) Cam.quakes.shift(); Cam.quakes.push({ t: d / C.sound, amp: amp }); }
+    const v = Cam._v.copy(p).project(cam);
+    if (v.z < 1 && Math.abs(v.x) < 1.3 && Math.abs(v.y) < 1.3) Hud.flashA = Math.max(Hud.flashA, Core.clamp(size * 30 / Math.max(1, d), 0, 0.45));
   },
 
   // v를 목표 t 쪽으로 rate 빠르기로 돌린다 (단위 벡터)
@@ -3985,9 +4176,45 @@ const Cam = {
     v.lerp(t, 1 - Math.exp(-rate * dt)).normalize();
   },
 
+  /* 미사일 시점 한 프레임. 따라갈 것이 없으면 false
+   * 날고 있으면: 미사일 뒤 mslDist m, 위 mslHeight m, 옆 mslSide m에서 진행 방향을 본다 (방향은 살짝 늦게 따라간다)
+   * 터졌으면: 카메라는 그 자리에 멈춰 폭발 지점을 mslHold초 본다 */
+  followMissile: function (dt) {
+    const C = CONFIG.camera, cam = World.camera, m = Cam.msl;
+    if (!m) return false;
+    if (!m.alive) {
+      if (Cam.mslHold <= 0) Cam.mslHold = C.mslHold;
+      Cam.mslHold -= dt;
+      if (Cam.mslHold > 0) { cam.up.set(0, 1, 0); cam.lookAt(m.pos); return true; }
+      Cam.mslHold = 0;
+      if (!Cam.pickMissile()) return false;
+      Cam.ready = false;
+      return Cam.followMissile(dt);
+    }
+    const vd = Cam._a.copy(m.vel).normalize();
+    Cam.turn(Cam.dir, vd, 10, dt);
+    const up = Cam._c.set(0, 1, 0);
+    if (Math.abs(Cam.dir.dot(up)) > 0.95) up.set(1, 0, 0);
+    const side = Cam._v.crossVectors(Cam.dir, up).normalize();
+    cam.position.copy(m.pos).addScaledVector(Cam.dir, -C.mslDist).addScaledVector(up, C.mslHeight).addScaledVector(side, C.mslSide);
+    cam.up.copy(up);
+    cam.lookAt(Cam._p.copy(m.pos).addScaledVector(Cam.dir, 60));
+    return true;
+  },
+
   update: function (dt, p) {
     const cam = World.camera, C = CONFIG.camera, fs = p.fs, aim = Input.mode === 'aim';
     let fovT = CONFIG.render.fov;
+    // 충격파: 게임 시간으로 센다 (멈추면 같이 멈춘다)
+    const sd = Core.clamp(Main.simTime - Cam.lastSim, 0, 0.1);
+    Cam.lastSim = Main.simTime;
+    for (let i = Cam.quakes.length - 1; i >= 0; i--) {
+      const q = Cam.quakes[i];
+      q.t -= sd;
+      if (q.t <= 0) { Cam.quake = Math.max(Cam.quake, q.amp); Cam.quakes.splice(i, 1); }
+    }
+    Cam.quake *= Math.exp(-C.blastDecay * sd);
+    if (Cam.isMissile() && !p.dead && !Cam.followMissile(sd)) { Cam.view = Cam.prevView; Cam.ready = false; }
 
     if (p.dead) {
       // 추락: 폭발 지점을 천천히 돈다
@@ -3997,6 +4224,8 @@ const Cam = {
       cam.position.set(c.x + Math.sin(Cam.orbit) * 95, Math.max(12, c.y) + 34, c.z + Math.cos(Cam.orbit) * 95);
       cam.lookAt(c.x, Math.max(6, c.y), c.z);
       Cam.ready = false;
+    } else if (Cam.isMissile()) {
+      Cam.ready = true;
     } else {
       const fwd = Cam._a.set(0, 0, -1).applyQuaternion(fs.q), jup = Cam._b.set(0, 1, 0).applyQuaternion(fs.q);
       if (Cam.VIEWS[Cam.view] === 'chase') {
@@ -4027,6 +4256,12 @@ const Cam = {
         cam.rotateX(amp * (Math.sin(t * 37.1) + 0.6 * Math.sin(t * 61.7 + 1.3)));
         cam.rotateY(amp * (Math.sin(t * 41.3 + 2.1) + 0.6 * Math.sin(t * 53.9)));
       }
+    }
+    if (Cam.quake > 0.0002) {
+      const t = Main.simTime, a = Cam.quake;
+      cam.rotateX(a * (Math.sin(t * 29.3) + 0.7 * Math.sin(t * 47.9 + 0.7)));
+      cam.rotateY(a * (Math.sin(t * 33.1 + 1.9) + 0.7 * Math.sin(t * 52.3 + 2.4)));
+      cam.rotateZ(a * 0.6 * Math.sin(t * 23.7 + 0.4));
     }
     Cam.fov = Core.damp(Cam.fov, fovT, 3, dt);
     if (Math.abs(cam.fov - Cam.fov) > 0.01) { cam.fov = Cam.fov; cam.updateProjectionMatrix(); }
@@ -4157,7 +4392,7 @@ const Main = {
     const p = Main.player;
     p.dead = true; p.deadT = 0;
     p.deadPos.copy(p.fs.pos);
-    Fx.explode(p.fs.pos, p.lastVel, 1.4);
+    Fx.explode(p.fs.pos, p.lastVel, 1.4, null, { debris: 6 });
     p.jet.root.visible = false;
   },
 

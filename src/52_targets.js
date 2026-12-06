@@ -203,6 +203,11 @@ const Targets = {
       Targets.wake(t, dt);
     } else {
       t.dying += dt;
+      while (t.secondary && t.secondary.length && t.dying >= t.secondary[0]) {
+        t.secondary.shift();
+        const L = big ? 100 : 45, R = Core.rnd;
+        Fx.explode(Targets.local(t, (R() * 2 - 1) * 5, 8 + R() * 6, (R() * 2 - 1) * L, Targets._w), null, (big ? 1.6 : 1.1) * (0.7 + R() * 0.6), 'hit', { debris: 2 });
+      }
       const u = Core.clamp(t.dying / C.sinkTime, 0, 1);
       t.vel.multiplyScalar(Math.exp(-0.5 * dt));
       t.pos.addScaledVector(t.vel, dt);
@@ -314,15 +319,16 @@ const Targets = {
     if (t.hp > 0) return false;
     t.hp = 0; t.alive = false; t.dying = 0;
     Targets.kills++;
+    Hud.call('SPLASH', t.name + (t.kind === 'air' ? ' DESTROYED' : ' SUNK'));
     if (t.kind === 'air') {
-      Fx.explode(t.pos, t.vel, 0.9);
+      Fx.explode(t.pos, t.vel, 0.9, 'air', { debris: 7 });
       t.root.visible = false;
       t.dying = 1;
     } else {
-      // 배: 맞은 곳과 배 몇 군데에서 연달아 폭발
-      const big = t.kind === 'big', L = big ? 100 : 45;
-      Fx.explode(at || t.pos, null, big ? 3 : 2);
-      for (let k = 0; k < 2; k++) Fx.explode(Targets.local(t, 0, 10, (Core.rnd() * 2 - 1) * L, Targets._w), null, big ? 2.4 : 1.6);
+      // 배: 맞은 곳에서 큰 폭발, 그 뒤 몇 초에 걸쳐 배 여기저기서 2차 폭발 (탄약·연료가 차례로 터진다)
+      const big = t.kind === 'big';
+      Fx.explode(at || t.pos, null, big ? 3 : 2, 'hit', { debris: big ? 9 : 6 });
+      t.secondary = big ? [0.7, 1.6, 2.4, 3.9, 5.5] : [0.6, 1.5, 2.9];
     }
     return true;
   },

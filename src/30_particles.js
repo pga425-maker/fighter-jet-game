@@ -1,6 +1,6 @@
 /* ==========================================================================
  * 효과(Fx): 날개 끝 베이퍼 같은 꼬리 리본, 파티클 풀(불꽃·연기·물보라), 폭발
- * 예광탄 줄(Streaks), 기관총 불꽃·피격 불티·물보라 (미사일 연기 트레일은 Phase 2-3에서 더한다)
+ * 예광탄 줄(Streaks), 기관총 불꽃·피격 불티·물보라, 미사일 연기, 연기 꼬리를 끄는 파편
  * ========================================================================== */
 const Fx = {
   trails: [],
@@ -294,48 +294,122 @@ const Fx = {
   },
 
   /* ---------- 폭발 ----------
-   * p: 위치, v: 폭발한 물체의 속도(파편이 그 방향으로 쏠린다), size: 크기 배율 (전투기 1)
-   * 바다 가까이(water)면 물기둥·물보라가 함께 솟는다 */
-  explode: function (p, v, size) {
-    size = size || 1;
+   * p: 위치, v: 폭발한 물체의 속도(불덩이·연기가 그 방향으로 조금 쏠린다), size: 크기 배율 (전투기 1)
+   * kind: 'air' 공중 폭발 / 'hit' 배 같은 단단한 곳에 맞음 / 'water' 바다에 떨어짐. 안 주면 높이 25m 아래는 water
+   * o: { debris: 불붙은 파편 수, quake: false면 화면을 흔들지 않는다 }
+   * 실제 모습을 따른다:
+   *  - 섬광: 아주 짧고(0.05~0.1초) 아주 밝다
+   *  - 불덩이: 공중 폭발은 0.3~0.6초로 짧고 작다. 배에 맞으면 크고 오래 타며 위로 말려 올라간다
+   *  - 연기: 공중 폭발 뒤에는 검은 연기 구름이 제자리에 오래(10초 넘게) 남아 회색으로 옅어진다. 배는 검은 기둥으로 솟는다
+   *  - 큰 폭발은 습한 공기에서 하얀 응결 구름(충격파)이 순간 번졌다 사라진다
+   *  - 바다: 가늘고 높은 물기둥 + 왕관처럼 튀는 물보라 + 바닥에 퍼지는 물안개 고리
+   *  - 충격파(화면 흔들림)는 빛보다 늦게 온다: 거리 ÷ 음속(343m/s) 뒤 (Cam.blast) */
+  explode: function (p, v, size, kind, o) {
+    size = size || 1; o = o || {};
+    kind = kind || (p.y < 25 ? 'water' : 'air');
     const F = Fx.pools.fire, S = Fx.pools.smoke, R = Core.rnd;
-    const vx = v ? v.x * 0.25 : 0, vy = v ? v.y * 0.25 : 0, vz = v ? v.z * 0.25 : 0;
-    const water = p.y < 25, n = function (c) { return Math.round(c * Fx.k); };
-    // 번쩍이는 불덩이
-    for (let i = 0, m = n(46); i < m; i++) {
-      const d = Fx._dir(), sp = (8 + R() * 34) * size;
-      F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx + d[0] * sp, vy: vy + (water ? Math.abs(d[1]) * 0.8 : d[1]) * sp, vz: vz + d[2] * sp,
-        life: 0.45 + R() * 0.75, s0: (3 + R() * 3) * size, s1: (9 + R() * 8) * size, drag: 2.2, rise: 3,
-        c0: [5.0, 4.2, 2.6, 1.0], c1: [3.2, 1.2, 0.25, 0.85], c2: [0.6, 0.12, 0.02, 0] });
+    const vx = v ? v.x : 0, vy = v ? v.y : 0, vz = v ? v.z : 0;
+    const n = function (c) { return Math.max(1, Math.round(c * Fx.k)); };
+    const air = kind === 'air', hit = kind === 'hit', water = kind === 'water';
+    // 섬광: 한가운데 하얗게, 둘레에 넓고 옅은 빛
+    F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx * 0.3, vy: vy * 0.3, vz: vz * 0.3, life: 0.07, s0: 16 * size, s1: 6 * size, c0: [9, 8, 6, 1], c1: [6, 4, 2, 0.8], c2: [2, 0.8, 0.2, 0] });
+    F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx * 0.3, vy: vy * 0.3, vz: vz * 0.3, life: 0.16, s0: 45 * size, s1: 30 * size, c0: [1.6, 1.3, 0.9, 0.45], c1: [0.9, 0.5, 0.2, 0.2], c2: [0.3, 0.1, 0.02, 0] });
+    // 불덩이: 처음엔 빠르게 부풀었다가 공기에 막혀 멈추고, 하얀 노랑 → 주황 → 검붉게 식는다
+    const fb = air ? 24 : hit ? 40 : 10, k0 = air ? 0.15 : 0.05;
+    for (let i = 0, m = n(fb); i < m; i++) {
+      const d = Fx._dir(), sp = (air ? 10 + R() * 26 : 8 + R() * 22) * size;
+      F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx * k0 + d[0] * sp, vy: vy * k0 + (hit ? Math.abs(d[1]) * 0.6 + 0.3 : d[1]) * sp, vz: vz * k0 + d[2] * sp,
+        life: air ? 0.28 + R() * 0.35 : hit ? 0.8 + R() * 1.0 : 0.15 + R() * 0.15,
+        s0: (air ? 2.2 : 3.5) * size * (0.7 + R() * 0.6), s1: (air ? 7 : 12) * size * (0.7 + R() * 0.6), drag: air ? 4.5 : 2.2, rise: hit ? 10 : 2,
+        c0: [7.0, 5.6, 3.2, 1.0], c1: [4.2, 1.5, 0.3, 0.9], c2: [0.7, 0.12, 0.02, 0] });
     }
-    // 불티 (작고 빠르게 날아가며 떨어진다)
-    for (let i = 0, m = n(30); i < m; i++) {
-      const d = Fx._dir(), sp = (30 + R() * 55) * size;
-      F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx + d[0] * sp, vy: vy + (d[1] * 0.5 + 0.6) * sp, vz: vz + d[2] * sp,
-        life: 0.8 + R() * 1.0, s0: 0.9 * size, s1: 0.4 * size, drag: 0.9, grav: 9.8,
-        c0: [4.0, 2.6, 1.0, 1.0], c1: [2.4, 0.9, 0.2, 0.9], c2: [0.8, 0.2, 0.05, 0] });
+    // 불티: 빠르게 흩어지며 떨어지는 작은 불똥
+    for (let i = 0, m = n(water ? 6 : 22); i < m; i++) {
+      const d = Fx._dir(), sp = (40 + R() * 80) * Math.sqrt(size);
+      F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx * k0 + d[0] * sp, vy: vy * k0 + (hit ? Math.abs(d[1]) * 0.8 + 0.2 : d[1]) * sp, vz: vz * k0 + d[2] * sp,
+        life: 0.5 + R() * 0.9, s0: 0.7, s1: 0.25, drag: 1.4, grav: 9.8,
+        c0: [6, 3.8, 1.4, 1.0], c1: [3.2, 1.1, 0.2, 0.9], c2: [0.8, 0.2, 0.05, 0] });
     }
-    // 검은 연기
-    for (let i = 0, m = n(34); i < m; i++) {
-      const d = Fx._dir(), sp = (4 + R() * 14) * size;
-      S.spawn({ x: p.x + d[0] * 3 * size, y: p.y + Math.abs(d[1]) * 3 * size, z: p.z + d[2] * 3 * size, vx: vx * 0.5 + d[0] * sp, vy: Math.abs(d[1]) * sp + 3, vz: vz * 0.5 + d[2] * sp,
-        life: 3.5 + R() * 3.0, s0: (5 + R() * 4) * size, s1: (20 + R() * 16) * size, drag: 0.8, rise: 2.2,
-        c0: [0.08, 0.07, 0.06, 0.0], c1: [0.06, 0.055, 0.05, 0.75], c2: [0.10, 0.10, 0.10, 0] });
+    if (air) {
+      // 검은 연기 구름: 불덩이 자리에서 생겨 금방 멈추고, 아주 천천히 부풀며 오래 남는다. 검정 → 짙은 회갈색 → 옅은 회색
+      for (let i = 0, m = n(20); i < m; i++) {
+        const d = Fx._dir(), sp = (6 + R() * 16) * size, r = R() * 3 * size;
+        S.spawn({ x: p.x + d[0] * r, y: p.y + d[1] * r, z: p.z + d[2] * r, vx: vx * 0.12 + d[0] * sp, vy: vy * 0.12 + d[1] * sp, vz: vz * 0.12 + d[2] * sp,
+          life: 9 + R() * 6, s0: (3 + R() * 2) * size, s1: (16 + R() * 10) * size, drag: 3.2, rise: 0.5,
+          c0: [0.05, 0.045, 0.04, 0.55], c1: [0.09, 0.08, 0.07, 0.8], c2: [0.42, 0.42, 0.43, 0] });
+      }
     }
-    if (!water) return;
-    // 물기둥 (위로 솟았다가 떨어진다)
-    for (let i = 0, m = n(60); i < m; i++) {
-      const a = R() * Math.PI * 2, r = R() * 4 * size, sp = (14 + R() * 30) * size;
-      S.spawn({ x: p.x + Math.cos(a) * r, y: 1, z: p.z + Math.sin(a) * r, vx: Math.cos(a) * sp * 0.25 + vx * 0.3, vy: sp, vz: Math.sin(a) * sp * 0.25 + vz * 0.3,
-        life: 1.6 + R() * 1.4, s0: (2 + R() * 2) * size, s1: (7 + R() * 7) * size, drag: 0.6, grav: 9.8,
-        c0: [0.95, 0.97, 1.0, 0.9], c1: [0.85, 0.9, 0.95, 0.7], c2: [0.8, 0.85, 0.9, 0] });
+    if (hit) {
+      // 검은 연기 기둥: 불덩이를 따라 위로 말려 올라가 넓게 퍼진다
+      for (let i = 0, m = n(30); i < m; i++) {
+        const d = Fx._dir(), sp = (4 + R() * 10) * size;
+        S.spawn({ x: p.x + d[0] * 4 * size, y: p.y + Math.abs(d[1]) * 3 * size, z: p.z + d[2] * 4 * size, vx: d[0] * sp, vy: 6 + Math.abs(d[1]) * sp * 1.5, vz: d[2] * sp,
+          life: 7 + R() * 6, s0: (5 + R() * 4) * size, s1: (24 + R() * 18) * size, drag: 0.9, rise: 3.5,
+          c0: [0.05, 0.045, 0.04, 0.3], c1: [0.06, 0.055, 0.05, 0.85], c2: [0.25, 0.25, 0.26, 0] });
+      }
     }
-    // 물안개 고리
-    for (let i = 0, m = n(26); i < m; i++) {
-      const a = (i / m) * Math.PI * 2, sp = (9 + R() * 6) * size;
-      S.spawn({ x: p.x, y: 1.5, z: p.z, vx: Math.cos(a) * sp, vy: 1 + R() * 2, vz: Math.sin(a) * sp,
-        life: 2.5 + R() * 1.5, s0: 4 * size, s1: (16 + R() * 8) * size, drag: 1.1,
-        c0: [0.9, 0.93, 0.96, 0.55], c1: [0.85, 0.89, 0.93, 0.35], c2: [0.8, 0.85, 0.9, 0] });
+    if (size >= 1.2 && !water) {
+      // 응결 구름: 충격파가 지나가며 순간 하얗게 번졌다가 바로 사라진다
+      S.spawn({ x: p.x, y: p.y, z: p.z, life: 0.22, s0: 6 * size, s1: 55 * size, c0: [0.95, 0.96, 0.98, 0.35], c1: [0.95, 0.96, 0.98, 0.18], c2: [0.95, 0.96, 0.98, 0] });
+    }
+    if (water || (hit && p.y < 3)) {                       // 배는 물에 닿는 높이에 맞았을 때만
+      const ws = water ? size : size * 0.5;
+      // 물기둥: 가늘고 높게 솟았다가 무너진다
+      for (let i = 0, m = n(46); i < m; i++) {
+        const a = R() * Math.PI * 2, r = R() * 2.5 * ws, sp = (20 + R() * 45) * ws, out = 0.08 + R() * 0.12;
+        S.spawn({ x: p.x + Math.cos(a) * r, y: 1, z: p.z + Math.sin(a) * r, vx: Math.cos(a) * sp * out, vy: sp, vz: Math.sin(a) * sp * out,
+          life: 1.8 + R() * 1.6, s0: (1.6 + R() * 1.6) * ws, s1: (6 + R() * 6) * ws, drag: 0.35, grav: 9.8,
+          c0: [0.96, 0.98, 1.0, 0.95], c1: [0.88, 0.92, 0.96, 0.75], c2: [0.82, 0.86, 0.9, 0] });
+      }
+      // 왕관 물보라: 비스듬히 바깥으로 튀어 떨어진다
+      for (let i = 0, m = n(22); i < m; i++) {
+        const a = R() * Math.PI * 2, sp = (12 + R() * 16) * ws;
+        S.spawn({ x: p.x, y: 1, z: p.z, vx: Math.cos(a) * sp, vy: sp * (0.9 + R() * 0.6), vz: Math.sin(a) * sp,
+          life: 1.3 + R() * 0.8, s0: 1.2 * ws, s1: (4 + R() * 3) * ws, drag: 0.4, grav: 9.8,
+          c0: [0.95, 0.97, 1.0, 0.8], c1: [0.88, 0.92, 0.96, 0.55], c2: [0.85, 0.88, 0.92, 0] });
+      }
+      // 바닥 물안개 고리: 물기둥이 무너지며 바다 위로 낮게 퍼진다
+      for (let i = 0, m = n(24); i < m; i++) {
+        const a = (i / m) * Math.PI * 2, sp = (7 + R() * 5) * ws;
+        S.spawn({ x: p.x, y: 2, z: p.z, vx: Math.cos(a) * sp, vy: 0.5 + R(), vz: Math.sin(a) * sp,
+          life: 3.5 + R() * 2, s0: 4 * ws, s1: (18 + R() * 8) * ws, drag: 0.7,
+          c0: [0.9, 0.93, 0.96, 0.0], c1: [0.86, 0.9, 0.94, 0.45], c2: [0.82, 0.86, 0.9, 0] });
+      }
+    }
+    // 불붙은 파편: 연기 꼬리를 끌며 포물선으로 떨어진다
+    if (o.debris) Fx.debris(p, v, o.debris, size, hit);
+    if (o.quake !== false && typeof Cam !== 'undefined') Cam.blast(p, size);
+  },
+
+  /* ---------- 파편 ----------
+   * 격추된 기체·맞은 배에서 튀는 조각 (한꺼번에 32개까지). 조각 하나가 날아가며 0.07초마다 연기(타는 동안은 불꽃도)를 남긴다 */
+  bits: [],
+  debris: function (p, v, count, size, up) {
+    const R = Core.rnd;
+    for (let i = 0, m = Math.max(1, Math.round(count * Fx.k)); i < m; i++) {
+      if (Fx.bits.length >= 32) break;
+      const d = Fx._dir(), sp = (14 + R() * 26) * Math.sqrt(size);
+      Fx.bits.push({ x: p.x, y: p.y, z: p.z, vx: (v ? v.x * 0.6 : 0) + d[0] * sp, vy: (v ? v.y * 0.6 : 0) + (up ? Math.abs(d[1]) * 0.8 + 0.5 : d[1] + 0.15) * sp,
+        vz: (v ? v.z * 0.6 : 0) + d[2] * sp, age: 0, life: 3 + R() * 3, burn: 1.5 + R() * 2.5, puff: 0, s: 0.8 + R() * 0.8 });
+    }
+  },
+  _bits: function (dt) {
+    const F = Fx.pools.fire, S = Fx.pools.smoke, R = Core.rnd;
+    for (let i = Fx.bits.length - 1; i >= 0; i--) {
+      const b = Fx.bits[i], k = Math.exp(-0.25 * dt);
+      b.age += dt;
+      b.vx *= k; b.vz *= k; b.vy = b.vy * k - 9.8 * dt;
+      b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+      if (b.y < 0.5) { Fx.splash({ x: b.x, y: 0, z: b.z }); Fx.bits.splice(i, 1); continue; }
+      if (b.age > b.life) { Fx.bits.splice(i, 1); continue; }
+      b.puff -= dt;
+      if (b.puff > 0) continue;
+      b.puff = 0.07;
+      const fade = 1 - b.age / b.life;
+      S.spawn({ x: b.x, y: b.y, z: b.z, vx: b.vx * 0.1, vy: b.vy * 0.1 + 1, vz: b.vz * 0.1, life: 1.4 + R() * 0.9, s0: 1.0 * b.s, s1: (4.5 + R() * 3) * b.s, drag: 1.2, rise: 0.8,
+        c0: [0.06, 0.055, 0.05, 0.75 * fade], c1: [0.1, 0.095, 0.09, 0.55 * fade], c2: [0.35, 0.35, 0.36, 0] });
+      if (b.age < b.burn) F.spawn({ x: b.x, y: b.y, z: b.z, vx: b.vx * 0.5, vy: b.vy * 0.5, vz: b.vz * 0.5, life: 0.12, s0: 1.3 * b.s, s1: 0.5 * b.s,
+        c0: [6, 3.6, 1.2, 1], c1: [3.5, 1.2, 0.2, 0.8], c2: [0.8, 0.2, 0.05, 0] });
     }
   },
 
@@ -344,6 +418,7 @@ const Fx = {
     const dt = Math.max(0, Math.min(0.1, t - Fx.lastT));
     Fx.lastT = t;
     for (let i = 0; i < Fx.trails.length; i++) Fx.trails[i].update(t, cam);
+    if (dt > 0) Fx._bits(dt);
     // 점 크기 환산: 화면 높이(px) ÷ (2·tan(시야각/2)) → 1m가 1m 거리에서 몇 px인지
     const c = World.camera, h = World.renderer.domElement.height;
     const scale = h / (2 * Math.tan(c.fov * Core.DEG / 2));
