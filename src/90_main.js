@@ -40,6 +40,7 @@ const Main = {
     while (Main.acc >= S.step && n < S.maxSteps) { Main.update(S.step); Main.acc -= S.step; n++; }
     if (n === S.maxSteps) Main.acc = 0;                               // 너무 밀리면 남은 시간은 버린다
 
+    World.update(Main.simTime);
     World.render();
     Main.frames++;
   }
