@@ -243,6 +243,25 @@ const Fx = {
       c0: [0.2, 0.19, 0.18, 0.5], c1: [0.25, 0.24, 0.23, 0.35], c2: [0.3, 0.3, 0.3, 0] });
   },
 
+  /* 큰 받음각 수증기: 기수를 확 들 때 날개 윗면·등에서 하얀 구름이 터진다 (코브라·쿨비트 시작)
+   * 몸체 좌표에서 날개 위 점을 골라 월드로 옮긴다. 기체와 거의 같이 가다가 0.3~0.65초 만에 퍼지며 사라진다 */
+  _vp: null,
+  vaporBurst: function (fs, n) {
+    const S = Fx.pools.smoke, R = Core.rnd, p = Fx._vp || (Fx._vp = new THREE.Vector3());
+    for (let i = 0; i < n; i++) {
+      let x, z;
+      if (R() < 0.75) {                                         // 주익 윗면: 앞전에서 뒤로 3m 안
+        x = (R() < 0.5 ? -1 : 1) * (1.8 + R() * 4.6);
+        z = -2.6 + (Math.abs(x) - 1.6) * 1.15 + R() * 3.0;
+      } else { x = (R() - 0.5) * 2.4; z = -6 + R() * 8; }      // 동체 등
+      p.set(x, 0.5 + R() * 0.8, z).applyQuaternion(fs.q).add(fs.pos);
+      const k = 0.92 + R() * 0.06;
+      S.spawn({ x: p.x, y: p.y, z: p.z, vx: fs.vel.x * k + (R() - 0.5) * 8, vy: fs.vel.y * k + (R() - 0.5) * 8, vz: fs.vel.z * k + (R() - 0.5) * 8,
+        life: 0.3 + R() * 0.35, s0: 1.6 + R() * 1.0, s1: 4 + R() * 3, drag: 0.6,
+        c0: [0.95, 0.97, 1.0, 0.0], c1: [0.93, 0.95, 0.98, 0.5], c2: [0.9, 0.92, 0.95, 0] });
+    }
+  },
+
   // 탄이 바다에 떨어진 곳의 물보라 (가늘게 솟았다가 떨어진다)
   splash: function (p) {
     const S = Fx.pools.smoke, R = Core.rnd;

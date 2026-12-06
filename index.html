@@ -267,7 +267,14 @@ const CONFIG = {
     cobraDown: 1.9,       // 코브라: 기수를 내리는 빠르기 (rad/s)
     cobraEnd: 14,         // 코브라: 받음각이 이 각 아래로 내려오면 끝
     rollTime: 1.6,        // 배럴롤 시간 (초)
-    rollPull: 0.42        // 배럴롤 중 당기는 정도 (조종간)
+    rollPull: 0.42,       // 배럴롤 중 당기는 정도 (조종간)
+    // 쿨비트: 그 자리에서 뒤로 한 바퀴 공중제비 (추력 방향을 바꾸는 엔진이 있어야 하는 기동). 코브라처럼 느릴 때만
+    kulbitKey: 'KeyT',    // 쿨비트 키 (나중에 바꿀 수 있게 여기서 정한다)
+    kulbitRate: 2.7,      // 기수를 도는 빠르기 (rad/s, 약 155°/s)
+    kulbitEnd: 25,        // 뒤집혀 거꾸로 간 뒤(받음각 150° 넘음) 기수가 진로와 이 각(°) 안으로 돌아오면 끝내고 보통 조종으로
+    kulbitMaxTime: 4,     // 이 시간(초)이 지나면 다 못 돌아도 끝낸다
+    // 큰 받음각 기동(코브라·쿨비트)을 시작할 때 기체 둘레에 터지는 하얀 수증기
+    vaporBurst: { time: 0.55, perStep: 3, minSpeed: 70 }   // time: 시작부터 몇 초 동안, perStep: 계산 한 번에 몇 개
   },
 
   // 20mm 기관총 (좌우 날개 뿌리 앞쪽에 1정씩, 번갈아 쏜다)
@@ -1210,6 +1217,25 @@ const Fx = {
     F.spawn({ x: p.x, y: p.y, z: p.z, life: 0.08, s0: 2.2 * size, s1: 1.2 * size, c0: [6, 5, 3, 1], c1: [3, 1.5, 0.4, 0.6], c2: [1, 0.3, 0.05, 0] });
     S.spawn({ x: p.x, y: p.y, z: p.z, vy: 1.5, life: 0.9 + R() * 0.5, s0: 1 * size, s1: 4 * size, drag: 1, rise: 1,
       c0: [0.2, 0.19, 0.18, 0.5], c1: [0.25, 0.24, 0.23, 0.35], c2: [0.3, 0.3, 0.3, 0] });
+  },
+
+  /* 큰 받음각 수증기: 기수를 확 들 때 날개 윗면·등에서 하얀 구름이 터진다 (코브라·쿨비트 시작)
+   * 몸체 좌표에서 날개 위 점을 골라 월드로 옮긴다. 기체와 거의 같이 가다가 0.3~0.65초 만에 퍼지며 사라진다 */
+  _vp: null,
+  vaporBurst: function (fs, n) {
+    const S = Fx.pools.smoke, R = Core.rnd, p = Fx._vp || (Fx._vp = new THREE.Vector3());
+    for (let i = 0; i < n; i++) {
+      let x, z;
+      if (R() < 0.75) {                                         // 주익 윗면: 앞전에서 뒤로 3m 안
+        x = (R() < 0.5 ? -1 : 1) * (1.8 + R() * 4.6);
+        z = -2.6 + (Math.abs(x) - 1.6) * 1.15 + R() * 3.0;
+      } else { x = (R() - 0.5) * 2.4; z = -6 + R() * 8; }      // 동체 등
+      p.set(x, 0.5 + R() * 0.8, z).applyQuaternion(fs.q).add(fs.pos);
+      const k = 0.92 + R() * 0.06;
+      S.spawn({ x: p.x, y: p.y, z: p.z, vx: fs.vel.x * k + (R() - 0.5) * 8, vy: fs.vel.y * k + (R() - 0.5) * 8, vz: fs.vel.z * k + (R() - 0.5) * 8,
+        life: 0.3 + R() * 0.35, s0: 1.6 + R() * 1.0, s1: 4 + R() * 3, drag: 0.6,
+        c0: [0.95, 0.97, 1.0, 0.0], c1: [0.93, 0.95, 0.98, 0.5], c2: [0.9, 0.92, 0.95, 0] });
+    }
   },
 
   // 탄이 바다에 떨어진 곳의 물보라 (가늘게 솟았다가 떨어진다)
@@ -3111,10 +3137,12 @@ const Hud = {
     Hud.font(12); ctx.textAlign = 'left';
     const m = Input.man;
     let ev = Input.manCool > 0 ? 'EVADE ' + Input.manCool.toFixed(1) : 'EVADE READY';
-    if (m) ev = m.kind === 'cobra' ? 'COBRA' : 'BARREL ROLL';
-    if (Input.manCool <= 0 && !m) ev += fs.speed <= CONFIG.maneuver.cobraMaxSpeed ? ' · COBRA' : ' · ROLL';
+    if (m) ev = m.kind === 'cobra' ? 'COBRA' : m.kind === 'kulbit' ? 'KULBIT' : 'BARREL ROLL';
+    if (Input.manCool <= 0 && !m) ev += fs.speed <= CONFIG.maneuver.cobraMaxSpeed ? ' · COBRA / KULBIT ' + CONFIG.maneuver.kulbitKey.replace('Key', '') : ' · ROLL';
     ctx.fillText(ev, x, y + 2 * s);
-    if (fs.brake > 0.5) { ctx.fillStyle = C.caution; ctx.fillText('AIRBRAKE', x, y + 20 * s); ctx.fillStyle = C.color; }
+    let y2 = y + 20 * s;
+    if (fs.brake > 0.5) { ctx.fillStyle = C.caution; ctx.fillText('AIRBRAKE', x, y2); ctx.fillStyle = C.color; y2 += 18 * s; }
+    if (Input.tooFast > 0) { ctx.fillStyle = C.caution; ctx.fillText('KULBIT: TOO FAST (≤' + Math.round(CONFIG.maneuver.cobraMaxSpeed * 1.944) + ' KT)', x, y2); ctx.fillStyle = C.color; }
   },
 
   /* ---------- 무장창 그림 ---------- */
@@ -3242,7 +3270,7 @@ const Hud = {
  * - 마우스 에임(기본): 마우스는 '가고 싶은 방향'을 움직이고, 자동 조종이 기수를 그쪽으로 돌린다
  * - 마우스 직접 조종: 마우스가 조종간 (위아래 = 피치, 좌우 = 롤)
  * - W/S 스로틀 (0에서 S를 더 누르면 에어브레이크), A/D 롤, Q/E 요, Shift 애프터버너
- * - Space 특수 회피 기동: 느리면 코브라, 빠르면 배럴롤 / C 시점 바꾸기 / 좌클릭 기관총
+ * - Space 특수 회피 기동: 느리면 코브라, 빠르면 배럴롤 / T 쿨비트(느릴 때 뒤로 한 바퀴) / C 시점 바꾸기 / 좌클릭 기관총
  * - Ctrl은 쓰지 않는다 (Ctrl+W가 탭을 닫는다)
  * ========================================================================== */
 const Input = {
@@ -3264,7 +3292,8 @@ const Input = {
   _qi: new THREE.Quaternion(), _l: new THREE.Vector3(), _u: new THREE.Vector3(), _r: new THREE.Vector3(),
 
   // 게임이 쓰는 키 (브라우저 기본 동작을 막는다)
-  USED: ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyC', 'Space', 'ShiftLeft', 'ShiftRight', 'Tab'],
+  USED: ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyC', 'Space', 'ShiftLeft', 'ShiftRight', 'Tab', CONFIG.maneuver.kulbitKey],
+  tooFast: 0,            // 빠를 때 쿨비트를 누르면 잠깐 'TOO FAST'를 띄우는 남은 시간
 
   init: function () {
     const cv = World.renderer.domElement;
@@ -3438,6 +3467,15 @@ const Input = {
         }
       }
     }
+    // 쿨비트 (느릴 때만). 빠르면 TOO FAST만 띄운다
+    Input.tooFast = Math.max(0, Input.tooFast - dt);
+    if (Input.pressed[M.kulbitKey]) {
+      Input.pressed[M.kulbitKey] = false;
+      if (!Input.man && Input.manCool <= 0) {
+        if (fs.speed <= M.cobraMaxSpeed) Input.man = { kind: 'kulbit', t: 0, flipped: false };
+        else Input.tooFast = 1.2;
+      }
+    }
     inp.pitchRate = null;
     const m = Input.man;
     if (m) {
@@ -3445,6 +3483,11 @@ const Input = {
       if (m.kind === 'roll') {                                                  // 배럴롤: 끝까지 돌면서 살짝 당겨 나선을 그린다
         roll = m.dir; pitch = M.rollPull; yaw = 0;
         if (m.t >= M.rollTime) Input.endManeuver();
+      } else if (m.kind === 'kulbit') {                                         // 쿨비트: 기수를 계속 들어 뒤로 한 바퀴
+        roll = 0; yaw = 0; pitch = 0;
+        inp.pitchRate = M.kulbitRate;
+        if (Math.abs(fs.aoa) > 150 * Core.DEG) m.flipped = true;              // 기수가 진로 반대쪽을 지났다
+        if ((m.flipped && fs.aoa > -5 * Core.DEG && fs.aoa < M.kulbitEnd * Core.DEG) || m.t > M.kulbitMaxTime) Input.endManeuver();
       } else {                                                                  // 코브라: 기수를 확 세웠다가 다시 내린다
         roll = 0; yaw = 0; pitch = 0;
         if (m.phase === 'up') {
@@ -3705,6 +3748,9 @@ const Main = {
     p.lastVel.copy(p.fs.vel);
     Flight.step(p.fs, p.inp, dt);
     if (!p.fs.crashed && Targets.collide(p.fs.pos, CONFIG.targets.bodyR)) p.fs.crashed = true;   // 표적에 부딪힘
+    // 코브라·쿨비트를 시작할 때 기체 둘레에 수증기가 터진다
+    const VB = CONFIG.maneuver.vaporBurst, m = Input.man;
+    if (m && (m.kind === 'cobra' || m.kind === 'kulbit') && m.t < VB.time && p.fs.speed > VB.minSpeed) Fx.vaporBurst(p.fs, Math.max(1, Math.round(VB.perStep * Fx.k)));
     Jet.update(p.jet, dt);
     if (p.fs.crashed) Main.crash();
   },

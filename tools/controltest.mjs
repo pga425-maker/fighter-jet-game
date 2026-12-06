@@ -1,4 +1,4 @@
-// 조작 점검: 마우스 에임 자동 조종, 키(스로틀·에어브레이크·애프터버너), 배럴롤·코브라, 추락·다시 시작, 직접 조종, 시점
+// 조작 점검: 마우스 에임 자동 조종, 키(스로틀·에어브레이크·애프터버너), 배럴롤·코브라·쿨비트, 추락·다시 시작, 직접 조종, 시점
 // 화면 없이 계산만 돌려 숫자로 본다 (마우스 잠금은 Input.locked = true로 흉내 낸다)
 import { open } from './lib.mjs';
 const { browser, page, logs } = await open({ W: 640, H: 360 });
@@ -50,6 +50,19 @@ out.cobra = await ev(() => { const d = window.__dbg, T = window.__T, M = d.Main,
 // Space를 또 눌러도 쿨다운 동안은 안 된다
 out.cooldown = await ev(() => { const d = window.__dbg, T = window.__T, M = d.Main, I = d.Input; T.reset(2500, 250, 0); I.pressed.Space = true; M.advance(1, 1 / 120); const first = !!I.man;
   M.advance(120 * 2, 1 / 120); I.pressed.Space = true; M.advance(1, 1 / 120); const second = !!I.man; return { first: first, secondDuringCooldown: second }; });
+// 4-2) 쿨비트 (느릴 때 T): 뒤로 한 바퀴 → 기수가 진로 반대쪽을 지남, 고도·속도, 끝난 뒤 조준을 다시 따라감, 수증기
+out.kulbit = await ev(() => { const d = window.__dbg, T = window.__T, M = d.Main, I = d.Input, K = d.CONFIG.maneuver.kulbitKey; T.reset(2500, 140, 0); M.player.inp.throttle = 0.6;
+  for (const k in d.Fx.pools) { const P = d.Fx.pools[k]; P.free.length = 0; for (let i = 0; i < P.max; i++) { P.p[i].alive = false; P.free.push(i); } }   // 앞 시험의 파티클을 비운다
+  const v0 = M.player.fs.vel.clone().normalize(), a0 = M.player.fs.pos.y, s0 = d.Fx.pools.smoke.count(); I.pressed[K] = true;
+  let kind = null, dur = 0, minDot = 1, pMax = -90, vEnd = 0, smoke = 0, altMin = 1e9;
+  for (let i = 0; i < 120 * 4; i++) { M.advance(1, 1 / 120); d.Fx.update(M.simTime, d.World.camera.position); const fs = M.player.fs, f = new THREE.Vector3(0, 0, -1).applyQuaternion(fs.q);
+    if (I.man && !kind) kind = I.man.kind; if (i === 60) smoke = d.Fx.pools.smoke.count() - s0; altMin = Math.min(altMin, fs.pos.y);
+    if (I.man) { dur = i / 120; minDot = Math.min(minDot, f.dot(v0)); pMax = Math.max(pMax, T.pitch()); vEnd = fs.speed; } }
+  const r = T.run(8, 3);
+  return { kind: kind, time: +dur.toFixed(2), noseBackDeg: Math.round(Math.acos(minDot) * 57.3), pitchMax: Math.round(pMax), ktStart: 272, ktAtEnd: Math.round(vEnd * 1.944), altLoss: Math.round(a0 - altMin), vaporPuffs: smoke, cooldownLeft: +I.manCool.toFixed(1), thenAimIn: r.inAt, crashed: r.crashed }; });
+// 빠를 때 T: 쿨비트 안 하고 TOO FAST
+out.kulbitFast = await ev(() => { const d = window.__dbg, T = window.__T, M = d.Main, I = d.Input; T.reset(2500, 250, 0); I.pressed[d.CONFIG.maneuver.kulbitKey] = true; M.advance(2, 1 / 120);
+  return { man: I.man ? I.man.kind : null, tooFast: I.tooFast > 0 }; });
 // 5) 추락 → 폭발 → 3.5초 뒤 다시 시작
 out.crash = await ev(() => { const d = window.__dbg, T = window.__T, M = d.Main; T.reset(300, 250, 0); T.aim(0, -60);
   let tc = -1, ts = -1, parts = 0;

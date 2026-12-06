@@ -162,6 +162,9 @@ const Main = {
     p.lastVel.copy(p.fs.vel);
     Flight.step(p.fs, p.inp, dt);
     if (!p.fs.crashed && Targets.collide(p.fs.pos, CONFIG.targets.bodyR)) p.fs.crashed = true;   // 표적에 부딪힘
+    // 코브라·쿨비트를 시작할 때 기체 둘레에 수증기가 터진다
+    const VB = CONFIG.maneuver.vaporBurst, m = Input.man;
+    if (m && (m.kind === 'cobra' || m.kind === 'kulbit') && m.t < VB.time && p.fs.speed > VB.minSpeed) Fx.vaporBurst(p.fs, Math.max(1, Math.round(VB.perStep * Fx.k)));
     Jet.update(p.jet, dt);
     if (p.fs.crashed) Main.crash();
   },

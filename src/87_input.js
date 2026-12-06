@@ -4,7 +4,7 @@
  * - 마우스 에임(기본): 마우스는 '가고 싶은 방향'을 움직이고, 자동 조종이 기수를 그쪽으로 돌린다
  * - 마우스 직접 조종: 마우스가 조종간 (위아래 = 피치, 좌우 = 롤)
  * - W/S 스로틀 (0에서 S를 더 누르면 에어브레이크), A/D 롤, Q/E 요, Shift 애프터버너
- * - Space 특수 회피 기동: 느리면 코브라, 빠르면 배럴롤 / C 시점 바꾸기 / 좌클릭 기관총
+ * - Space 특수 회피 기동: 느리면 코브라, 빠르면 배럴롤 / T 쿨비트(느릴 때 뒤로 한 바퀴) / C 시점 바꾸기 / 좌클릭 기관총
  * - Ctrl은 쓰지 않는다 (Ctrl+W가 탭을 닫는다)
  * ========================================================================== */
 const Input = {
@@ -26,7 +26,8 @@ const Input = {
   _qi: new THREE.Quaternion(), _l: new THREE.Vector3(), _u: new THREE.Vector3(), _r: new THREE.Vector3(),
 
   // 게임이 쓰는 키 (브라우저 기본 동작을 막는다)
-  USED: ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyC', 'Space', 'ShiftLeft', 'ShiftRight', 'Tab'],
+  USED: ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyC', 'Space', 'ShiftLeft', 'ShiftRight', 'Tab', CONFIG.maneuver.kulbitKey],
+  tooFast: 0,            // 빠를 때 쿨비트를 누르면 잠깐 'TOO FAST'를 띄우는 남은 시간
 
   init: function () {
     const cv = World.renderer.domElement;
@@ -200,6 +201,15 @@ const Input = {
         }
       }
     }
+    // 쿨비트 (느릴 때만). 빠르면 TOO FAST만 띄운다
+    Input.tooFast = Math.max(0, Input.tooFast - dt);
+    if (Input.pressed[M.kulbitKey]) {
+      Input.pressed[M.kulbitKey] = false;
+      if (!Input.man && Input.manCool <= 0) {
+        if (fs.speed <= M.cobraMaxSpeed) Input.man = { kind: 'kulbit', t: 0, flipped: false };
+        else Input.tooFast = 1.2;
+      }
+    }
     inp.pitchRate = null;
     const m = Input.man;
     if (m) {
@@ -207,6 +217,11 @@ const Input = {
       if (m.kind === 'roll') {                                                  // 배럴롤: 끝까지 돌면서 살짝 당겨 나선을 그린다
         roll = m.dir; pitch = M.rollPull; yaw = 0;
         if (m.t >= M.rollTime) Input.endManeuver();
+      } else if (m.kind === 'kulbit') {                                         // 쿨비트: 기수를 계속 들어 뒤로 한 바퀴
+        roll = 0; yaw = 0; pitch = 0;
+        inp.pitchRate = M.kulbitRate;
+        if (Math.abs(fs.aoa) > 150 * Core.DEG) m.flipped = true;              // 기수가 진로 반대쪽을 지났다
+        if ((m.flipped && fs.aoa > -5 * Core.DEG && fs.aoa < M.kulbitEnd * Core.DEG) || m.t > M.kulbitMaxTime) Input.endManeuver();
       } else {                                                                  // 코브라: 기수를 확 세웠다가 다시 내린다
         roll = 0; yaw = 0; pitch = 0;
         if (m.phase === 'up') {

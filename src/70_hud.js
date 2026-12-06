@@ -335,10 +335,12 @@ const Hud = {
     Hud.font(12); ctx.textAlign = 'left';
     const m = Input.man;
     let ev = Input.manCool > 0 ? 'EVADE ' + Input.manCool.toFixed(1) : 'EVADE READY';
-    if (m) ev = m.kind === 'cobra' ? 'COBRA' : 'BARREL ROLL';
-    if (Input.manCool <= 0 && !m) ev += fs.speed <= CONFIG.maneuver.cobraMaxSpeed ? ' · COBRA' : ' · ROLL';
+    if (m) ev = m.kind === 'cobra' ? 'COBRA' : m.kind === 'kulbit' ? 'KULBIT' : 'BARREL ROLL';
+    if (Input.manCool <= 0 && !m) ev += fs.speed <= CONFIG.maneuver.cobraMaxSpeed ? ' · COBRA / KULBIT ' + CONFIG.maneuver.kulbitKey.replace('Key', '') : ' · ROLL';
     ctx.fillText(ev, x, y + 2 * s);
-    if (fs.brake > 0.5) { ctx.fillStyle = C.caution; ctx.fillText('AIRBRAKE', x, y + 20 * s); ctx.fillStyle = C.color; }
+    let y2 = y + 20 * s;
+    if (fs.brake > 0.5) { ctx.fillStyle = C.caution; ctx.fillText('AIRBRAKE', x, y2); ctx.fillStyle = C.color; y2 += 18 * s; }
+    if (Input.tooFast > 0) { ctx.fillStyle = C.caution; ctx.fillText('KULBIT: TOO FAST (≤' + Math.round(CONFIG.maneuver.cobraMaxSpeed * 1.944) + ' KT)', x, y2); ctx.fillStyle = C.color; }
   },
 
   /* ---------- 무장창 그림 ---------- */
