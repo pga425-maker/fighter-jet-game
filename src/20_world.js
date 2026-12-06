@@ -13,6 +13,7 @@ const World = {
   sea: null,
   sun: null,          // 햇빛 (DirectionalLight)
   hemi: null,         // 하늘빛 (HemisphereLight)
+  envRT: null,        // 하늘을 담은 반사 지도 (금속·유리가 하늘을 비춘다)
 
   // 하늘·바다 셰이더가 같이 쓰는 값 (객체를 공유하므로 한 번 바꾸면 둘 다 바뀐다)
   U: {
@@ -68,6 +69,7 @@ const World = {
     World.makeSky();
     World.makeSea();
     World.setEnv(CONFIG.env.start);
+    World.makeEnvMap();
     World.lookAtSun(25, -4);
 
     World.resize();
@@ -115,6 +117,19 @@ const World = {
     World.scene.fog.color.setRGB(p.fog[0], p.fog[1], p.fog[2]);
     World.scene.fog.density = p.fog[3];
     World.renderer.toneMappingExposure = p.exposure;
+    if (World.sky) World.makeEnvMap();
+  },
+
+  // 지금 하늘을 한 번 찍어 반사 지도로 만든다 (시간대를 바꿀 때마다 다시)
+  makeEnvMap: function () {
+    const envScene = new THREE.Scene();
+    envScene.add(new THREE.Mesh(World.sky.geometry, World.sky.material));
+    const pm = new THREE.PMREMGenerator(World.renderer);
+    const rt = pm.fromScene(envScene, 0, 0.1, 2000);
+    pm.dispose();
+    if (World.envRT) World.envRT.dispose();
+    World.envRT = rt;
+    World.scene.environment = rt.texture;
   },
 
   /* ---------- 하늘: 카메라를 감싸는 공. 항상 맨 뒤(먼 평면)에 그린다 ---------- */

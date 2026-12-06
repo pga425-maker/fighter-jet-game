@@ -7,6 +7,8 @@ const Main = {
   lastT: 0,          // 지난 프레임 시각 (ms)
   timeScale: 1,      // 1보다 작으면 슬로모션
   frames: 0,         // 그린 프레임 수 (테스트용)
+  player: null,      // 내 전투기
+  hold: false,       // true면 게임 시간이 멈춘다 (화면은 계속 그림. 일시정지·테스트용)
 
   boot: function () {
     try { World.init(); }
@@ -15,12 +17,27 @@ const Main = {
       Core.fatal('이 브라우저에서 WebGL을 시작할 수 없습니다. 하드웨어 가속이 켜져 있는지 확인해 주세요.');
       return;
     }
+    Main.spawnPlayer();
     requestAnimationFrame(Main.frame);
+  },
+
+  // 내 전투기를 바다 위 180m, 해 쪽에서 25° 돌린 방향으로 띄우고 카메라를 뒤쪽 위에 둔다
+  spawnPlayer: function () {
+    const jet = Jet.create();
+    const heading = (CONFIG.env.presets[World.envKey].sun[0] + 25) * Core.DEG;
+    jet.root.position.set(0, 180, 0);
+    jet.root.rotation.y = -heading;                                  // 기수(-Z)가 방위각 heading을 보게
+    World.scene.add(jet.root);
+    Main.player = jet;
+    const back = new THREE.Vector3(0, 4.5, 24).applyEuler(jet.root.rotation);
+    World.camera.position.copy(jet.root.position).add(back);
+    World.camera.lookAt(jet.root.position.x, jet.root.position.y + 1.5, jet.root.position.z);
   },
 
   // 고정 간격 한 번의 게임 계산. 비행·무기·AI 같은 시스템이 생기면 여기서 차례로 부른다
   update: function (dt) {
     Main.simTime += dt;
+    if (Main.player) Jet.update(Main.player, dt);
   },
 
   // 테스트용: 화면과 상관없이 n번 계산을 진행한다
@@ -35,7 +52,7 @@ const Main = {
     const dt = Main.lastT ? Math.min((t - Main.lastT) / 1000, S.maxFrameDt) : 0;
     Main.lastT = t;
 
-    Main.acc += dt * Main.timeScale;
+    if (!Main.hold) Main.acc += dt * Main.timeScale;
     let n = 0;
     while (Main.acc >= S.step && n < S.maxSteps) { Main.update(S.step); Main.acc -= S.step; n++; }
     if (n === S.maxSteps) Main.acc = 0;                               // 너무 밀리면 남은 시간은 버린다
