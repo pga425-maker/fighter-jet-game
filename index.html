@@ -33,9 +33,14 @@ html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--text);fo
 .menu-box h1{font-size:30px;letter-spacing:-.01em;margin-bottom:4px}
 #menu-state{font-family:var(--font-num);font-size:14px;letter-spacing:.2em;color:var(--hud);min-height:18px}
 #menu-hint{font-size:17px;margin:18px 0 16px;color:var(--text)}
-#mode-btn{display:block;width:100%;text-align:left;font:inherit;font-size:14px;color:var(--text);cursor:pointer;
-  padding:10px 12px;margin-bottom:18px;border:1px solid rgba(157,255,176,.45);background:rgba(157,255,176,.06)}
-#mode-btn:hover{background:rgba(157,255,176,.14)}
+.opt-btn{display:block;width:100%;text-align:left;font:inherit;font-size:14px;color:var(--text);cursor:pointer;
+  padding:10px 12px;margin-bottom:8px;border:1px solid rgba(157,255,176,.45);background:rgba(157,255,176,.06)}
+.opt-btn:hover{background:rgba(157,255,176,.14)}
+.opt-btn:last-of-type{margin-bottom:18px}
+
+/* ---------- 알림 (잠깐 떴다 사라진다. HUD가 비어 있고 메뉴와도 안 겹치는 왼쪽 위) ---------- */
+#toast{position:fixed;left:16px;top:16px;max-width:min(420px,60vw);padding:9px 16px;font-size:15px;line-height:1.45;
+  color:var(--text);background:rgba(5,11,18,.78);border-left:3px solid var(--hud);pointer-events:none}
 .keys{display:grid;grid-template-columns:auto 1fr;gap:5px 16px;font-size:14px;color:rgba(233,241,246,.82)}
 .keys b{font-family:var(--font-num);font-weight:600;color:var(--hud);white-space:nowrap}
 
@@ -59,7 +64,8 @@ html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--text);fo
     <div id="menu-state"></div>
     <h1>전투기 비행 전투</h1>
     <p id="menu-hint">클릭하면 시작합니다</p>
-    <button id="mode-btn" type="button"></button>
+    <button id="mode-btn" class="opt-btn" type="button"></button>
+    <button id="gfx-btn" class="opt-btn" type="button"></button>
     <div class="keys">
       <b>마우스</b><span>가고 싶은 방향 (원 = 조준, W 모양 = 기수, 날개 달린 원 = 실제 진행 방향)</span>
       <b>W / S</b><span>가속 / 감속. 최저 속도에서 S를 계속 누르면 에어브레이크</span>
@@ -72,6 +78,8 @@ html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--text);fo
     </div>
   </div>
 </div>
+
+<div id="toast" class="off"></div>
 
 <div id="fatal" class="overlay off">
   <div class="panel">
@@ -99,7 +107,13 @@ const CONFIG = {
     maxPixelRatio: 1.5,   // 해상도 상한
     fov: 62,              // 기본 시야각 (도)
     near: 0.5,
-    far: 200000           // 200km까지 그린다 (높이 날 때 수평선까지 바다가 보이게)
+    far: 200000,          // 200km까지 그린다 (높이 날 때 수평선까지 바다가 보이게)
+    // 그래픽 설정: 'auto'(처음엔 높음, 느리면 알아서 저사양으로) / 'high' / 'low'
+    quality: 'auto',
+    // 저사양 모드: 그리는 해상도를 낮추고(화면 크기는 그대로), 바다 격자·잔물결·폭발 파티클 수를 줄인다
+    low: { maxPixelRatio: 0.8, hudPixelRatio: 1, seaRings: 96, seaSegments: 160, ripples: 6, particles: 0.5 },
+    // 자동: 켜고 after초가 지난 뒤, window초 동안 평균이 minFps보다 낮으면 저사양으로 바꾼다 (다시 높이지는 않는다)
+    autoLow: { after: 4, window: 3, minFps: 45 }
   },
 
   // 시간대: 색은 모두 선형 RGB(0~1, 1보다 크면 더 밝게). sun은 [방위각°, 고도°]
@@ -334,6 +348,7 @@ const World = {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     World.pixelRatio = Math.min(window.devicePixelRatio || 1, R.maxPixelRatio);
     renderer.setPixelRatio(World.pixelRatio);
+    World.low = false;
     World.renderer = renderer;
 
     World.scene = new THREE.Scene();
@@ -355,6 +370,20 @@ const World = {
 
     World.resize();
     window.addEventListener('resize', World.resize);
+  },
+
+  // 저사양 모드 켜고 끄기: 그리는 해상도, 바다 격자 촘촘함, 잔물결 수
+  setLow: function (low) {
+    const R = CONFIG.render, L = R.low, S = CONFIG.sea, changed = World.low !== !!low;
+    World.low = !!low;
+    World.pixelRatio = Math.min(window.devicePixelRatio || 1, low ? L.maxPixelRatio : R.maxPixelRatio);
+    World.renderer.setPixelRatio(World.pixelRatio);
+    World.resize();
+    if (!changed) return;
+    const old = World.sea.geometry;
+    World.sea.geometry = World.seaGeometry(low ? L.seaRings : S.rings, low ? L.seaSegments : S.segments);
+    old.dispose();
+    World.sea.material.uniforms.uRipN.value = low ? Math.min(L.ripples, S.ripple.length) : S.ripple.length;
   },
 
   resize: function () {
@@ -413,7 +442,8 @@ const World = {
     World.scene.environment = rt.texture;
   },
 
-  /* ---------- 하늘: 카메라를 감싸는 공. 항상 맨 뒤(먼 평면)에 그린다 ---------- */
+  /* ---------- 하늘: 카메라를 감싸는 공. 항상 맨 뒤(먼 평면)에 놓는다 ----------
+   * 바다·기체를 먼저 그리고 하늘을 나중에 그린다. 그러면 바다에 가려진 하늘 픽셀은 깊이 검사에서 바로 빠져 계산하지 않는다 */
   makeSky: function () {
     const mat = new THREE.ShaderMaterial({
       uniforms: World.U,
@@ -441,11 +471,11 @@ const World = {
         '  }\n' +
         '  gl_FragColor = vec4(col, 1.0);' + World.GLSL_OUT +
         '}\n',
-      side: THREE.BackSide, depthTest: false, depthWrite: false
+      side: THREE.BackSide, depthTest: true, depthWrite: false
     });
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(1000, 48, 24), mat);
     mesh.frustumCulled = false;
-    mesh.renderOrder = -1000;
+    mesh.renderOrder = 9;      // 불투명한 것들 중 맨 마지막 (반투명 효과는 그 뒤에 따로 그려진다)
     World.sky = mesh;
     World.scene.add(mesh);
   },
@@ -463,8 +493,8 @@ const World = {
   },
 
   // 카메라 중심 원형 격자: 반지름이 지수적으로 커져서 가까이는 촘촘하고 멀리는 성기다
-  seaGeometry: function () {
-    const S = CONFIG.sea, nr = S.rings, ns = S.segments, ea = Math.exp(S.spread) - 1;
+  seaGeometry: function (nr, ns) {
+    const S = CONFIG.sea, ea = Math.exp(S.spread) - 1;
     const pos = new Float32Array(((nr + 1) * ns + 1) * 3);
     let o = 3;                                                           // 0번 점은 가운데 (0,0,0)
     for (let r = 1; r <= nr + 1; r++) {
@@ -496,6 +526,7 @@ const World = {
       uRip: { value: rp.w }, uRipW: { value: rp.om },
       uSwellFade: { value: new THREE.Vector2(S.swellFade[0], S.swellFade[1]) },
       uRipFade: { value: S.rippleFade },
+      uRipN: { value: S.ripple.length },   // 계산할 잔물결 수 (저사양에서 짧은 물결을 뺀다)
       uSpec: { value: new THREE.Vector2(S.sunSpec[0], S.sunSpec[1]) }
     }, World.U);
     const defs = '#define NSW ' + S.swell.length + '\n#define NRP ' + S.ripple.length + '\n';
@@ -515,7 +546,7 @@ const World = {
         '}\n',
       fragmentShader: defs +
         'uniform vec4 uSwell[NSW];\nuniform float uSwellW[NSW];\nuniform vec4 uRip[NRP];\nuniform float uRipW[NRP];\n' +
-        'uniform vec2 uSwellFade;\nuniform float uRipFade;\nuniform vec2 uSpec;\nuniform float uTime;\nuniform float uFogD;\nuniform float uSeaR;\n' +
+        'uniform vec2 uSwellFade;\nuniform float uRipFade;\nuniform int uRipN;\nuniform vec2 uSpec;\nuniform float uTime;\nuniform float uFogD;\nuniform float uSeaR;\n' +
         'uniform vec3 uSunCol;\nuniform vec3 uWater;\n' + World.GLSL_SKY +
         'varying vec3 vWorld;\n' +
         'void main(){\n' +
@@ -524,11 +555,14 @@ const World = {
         '  vec3 V = toCam / dist;\n' +
         '  vec2 p = vWorld.xz;\n' +
         // 수면 기울기: 파도마다 높이를 미분해 더한다. 파장에 비해 먼 곳의 파도는 빼서 깜빡거림을 막는다
+        // (완전히 사라지는 거리부터는 계산 자체를 건너뛴다. 화면의 대부분인 먼 바다가 훨씬 가벼워진다)
         '  vec2 g = vec2(0.0);\n' +
         '  for (int i = 0; i < NSW; i++) { vec4 w = uSwell[i]; float L = 6.2832 / w.z;\n' +
+        '    if (dist >= L * uRipFade) continue;\n' +
         '    float f = 1.0 - smoothstep(L * uRipFade * 0.4, L * uRipFade, dist);\n' +
         '    g += w.xy * (w.w * w.z * cos(dot(w.xy, p) * w.z - uSwellW[i] * uTime) * f); }\n' +
-        '  for (int i = 0; i < NRP; i++) { vec4 w = uRip[i]; float L = 6.2832 / w.z;\n' +
+        '  for (int i = 0; i < NRP; i++) { if (i >= uRipN) break; vec4 w = uRip[i]; float L = 6.2832 / w.z;\n' +
+        '    if (dist >= L * uRipFade) continue;\n' +
         '    float f = 1.0 - smoothstep(L * uRipFade * 0.4, L * uRipFade, dist);\n' +
         '    g += w.xy * (w.w * w.z * cos(dot(w.xy, p) * w.z - uRipW[i] * uTime) * f); }\n' +
         '  vec3 N = normalize(vec3(-g.x, 1.0, -g.y));\n' +
@@ -552,11 +586,11 @@ const World = {
         '  float fd = uFogD * mix(1.0, 0.42, smoothstep(300.0, 8000.0, cameraPosition.y));\n' +
         '  float fog = 1.0 - exp(-pow(dist * fd, 2.0));\n' +
         '  fog = max(fog, smoothstep(uSeaR * 0.55, uSeaR * 0.97, length(vWorld.xz - cameraPosition.xz)));\n' +
-        '  col = mix(col, skyBase(hd), fog);\n' +
+        '  if (fog > 0.002) col = mix(col, skyBase(hd), fog);\n' +
         '  gl_FragColor = vec4(col, 1.0);' + World.GLSL_OUT +
         '}\n'
     });
-    const mesh = new THREE.Mesh(World.seaGeometry(), mat);
+    const mesh = new THREE.Mesh(World.seaGeometry(S.rings, S.segments), mat);
     mesh.frustumCulled = false;
     mesh.renderOrder = -900;
     World.sea = mesh;
@@ -582,6 +616,7 @@ const World = {
  * ========================================================================== */
 const Fx = {
   trails: [],
+  k: 1,                  // 폭발 파티클 수 배율 (저사양 모드에서 줄인다)
   pools: {},             // fire(더하기 합성, 빛나는 불꽃) / smoke(보통 합성, 연기·물보라)
   lastT: 0,
 
@@ -667,6 +702,7 @@ const Fx = {
       this.max = o.max;
       this.p = [];
       this.free = [];
+      this.dirty = false;          // 지난 프레임에 살아 있는 점이 있었는지
       for (let i = 0; i < this.max; i++) { this.p.push({ alive: false }); this.free.push(this.max - 1 - i); }
       this.posArr = new Float32Array(this.max * 3);
       this.sizeArr = new Float32Array(this.max);
@@ -709,6 +745,10 @@ const Fx = {
     }
 
     update(dt) {
+      // 살아 있는 점이 없으면 계산도 GPU 업로드도 하지 않는다 (마지막 점이 사라진 프레임에만 한 번 지운다)
+      const live = this.max - this.free.length;
+      if (!live && !this.dirty) return;
+      this.dirty = live > 0;
       const P = this.posArr, S = this.sizeArr, C = this.colArr;
       for (let i = 0; i < this.max; i++) {
         const q = this.p[i];
@@ -751,23 +791,23 @@ const Fx = {
     size = size || 1;
     const F = Fx.pools.fire, S = Fx.pools.smoke, R = Core.rnd;
     const vx = v ? v.x * 0.25 : 0, vy = v ? v.y * 0.25 : 0, vz = v ? v.z * 0.25 : 0;
-    const water = p.y < 25;
+    const water = p.y < 25, n = function (c) { return Math.round(c * Fx.k); };
     // 번쩍이는 불덩이
-    for (let i = 0; i < 46; i++) {
+    for (let i = 0, m = n(46); i < m; i++) {
       const d = Fx._dir(), sp = (8 + R() * 34) * size;
       F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx + d[0] * sp, vy: vy + (water ? Math.abs(d[1]) * 0.8 : d[1]) * sp, vz: vz + d[2] * sp,
         life: 0.45 + R() * 0.75, s0: (3 + R() * 3) * size, s1: (9 + R() * 8) * size, drag: 2.2, rise: 3,
         c0: [5.0, 4.2, 2.6, 1.0], c1: [3.2, 1.2, 0.25, 0.85], c2: [0.6, 0.12, 0.02, 0] });
     }
     // 불티 (작고 빠르게 날아가며 떨어진다)
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0, m = n(30); i < m; i++) {
       const d = Fx._dir(), sp = (30 + R() * 55) * size;
       F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx + d[0] * sp, vy: vy + (d[1] * 0.5 + 0.6) * sp, vz: vz + d[2] * sp,
         life: 0.8 + R() * 1.0, s0: 0.9 * size, s1: 0.4 * size, drag: 0.9, grav: 9.8,
         c0: [4.0, 2.6, 1.0, 1.0], c1: [2.4, 0.9, 0.2, 0.9], c2: [0.8, 0.2, 0.05, 0] });
     }
     // 검은 연기
-    for (let i = 0; i < 34; i++) {
+    for (let i = 0, m = n(34); i < m; i++) {
       const d = Fx._dir(), sp = (4 + R() * 14) * size;
       S.spawn({ x: p.x + d[0] * 3 * size, y: p.y + Math.abs(d[1]) * 3 * size, z: p.z + d[2] * 3 * size, vx: vx * 0.5 + d[0] * sp, vy: Math.abs(d[1]) * sp + 3, vz: vz * 0.5 + d[2] * sp,
         life: 3.5 + R() * 3.0, s0: (5 + R() * 4) * size, s1: (20 + R() * 16) * size, drag: 0.8, rise: 2.2,
@@ -775,15 +815,15 @@ const Fx = {
     }
     if (!water) return;
     // 물기둥 (위로 솟았다가 떨어진다)
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0, m = n(60); i < m; i++) {
       const a = R() * Math.PI * 2, r = R() * 4 * size, sp = (14 + R() * 30) * size;
       S.spawn({ x: p.x + Math.cos(a) * r, y: 1, z: p.z + Math.sin(a) * r, vx: Math.cos(a) * sp * 0.25 + vx * 0.3, vy: sp, vz: Math.sin(a) * sp * 0.25 + vz * 0.3,
         life: 1.6 + R() * 1.4, s0: (2 + R() * 2) * size, s1: (7 + R() * 7) * size, drag: 0.6, grav: 9.8,
         c0: [0.95, 0.97, 1.0, 0.9], c1: [0.85, 0.9, 0.95, 0.7], c2: [0.8, 0.85, 0.9, 0] });
     }
     // 물안개 고리
-    for (let i = 0; i < 26; i++) {
-      const a = (i / 26) * Math.PI * 2, sp = (9 + R() * 6) * size;
+    for (let i = 0, m = n(26); i < m; i++) {
+      const a = (i / m) * Math.PI * 2, sp = (9 + R() * 6) * size;
       S.spawn({ x: p.x, y: 1.5, z: p.z, vx: Math.cos(a) * sp, vy: 1 + R() * 2, vz: Math.sin(a) * sp,
         life: 2.5 + R() * 1.5, s0: 4 * size, s1: (16 + R() * 8) * size, drag: 1.1,
         c0: [0.9, 0.93, 0.96, 0.55], c1: [0.85, 0.89, 0.93, 0.35], c2: [0.8, 0.85, 0.9, 0] });
@@ -1829,7 +1869,7 @@ const Hud = {
   },
 
   resize: function () {
-    Hud.dpr = Math.min(2, window.devicePixelRatio || 1);
+    Hud.dpr = Math.min(Main.low ? CONFIG.render.low.hudPixelRatio : 2, window.devicePixelRatio || 1);
     Hud.W = window.innerWidth; Hud.H = window.innerHeight;
     Hud.cv.width = Math.round(Hud.W * Hud.dpr); Hud.cv.height = Math.round(Hud.H * Hud.dpr);
     Hud.s = Core.clamp(Math.min(Hud.W, Hud.H) / 720, 0.75, 1.6);
@@ -2210,6 +2250,10 @@ const Input = {
     document.addEventListener('mousemove', function (e) { if (Input.locked) Input.mouse(e.movementX || 0, e.movementY || 0); });
     cv.addEventListener('mousedown', function () { if (!Input.locked) Input.lock(); });
     Core.$('menu').addEventListener('click', function () { Input.lock(); });
+    Core.$('gfx-btn').addEventListener('click', function (e) {
+      e.stopPropagation();
+      Main.cycleQuality();
+    });
     Core.$('mode-btn').addEventListener('click', function (e) {
       e.stopPropagation();
       Input.setMode(Input.mode === 'aim' ? 'direct' : 'aim');
@@ -2465,7 +2509,7 @@ const Cam = {
   }
 };
 /* ==========================================================================
- * 메인: 부팅, 메인 루프(물리는 고정 간격, 그리기는 60fps 상한), 추락·다시 시작
+ * 메인: 부팅, 메인 루프(물리는 고정 간격, 그리기는 60fps 상한), 추락·다시 시작, 그래픽 설정(저사양 모드)
  * 입력은 Input(87_input.js), 카메라는 Cam(88_camera.js)이 맡는다
  * ========================================================================== */
 const Main = {
@@ -2477,6 +2521,11 @@ const Main = {
   player: null,      // 내 전투기
   hold: false,       // true면 게임 시간이 멈춘다 (화면은 계속 그림. 테스트용)
   paused: false,     // 일시정지 (Esc로 마우스 잠금이 풀리면)
+  quality: CONFIG.render.quality,   // 그래픽 설정: auto / high / low
+  low: false,        // 지금 저사양 모드로 그리는지
+  // 성능 재기: 한 프레임에 든 시간(ms, 부드럽게 평균)과 최근 몇 초 평균 fps
+  perf: { fps: 0, frame: 0, sim: 0, view: 0, draw: 0, winT: 0, winN: 0, upT: 0 },
+  toastT: 0,
 
   boot: function () {
     try { World.init(); }
@@ -2489,10 +2538,59 @@ const Main = {
     Main.spawnPlayer();
     Input.init();
     Hud.init();
+    Main.setQuality(Main.quality);
     requestAnimationFrame(Main.frame);
   },
 
   setPaused: function (on) { Main.paused = !!on; },
+
+  /* ---------- 그래픽 설정 ---------- */
+  // q: 'auto'(높음으로 시작해 느리면 낮춤) / 'high' / 'low'
+  setQuality: function (q) {
+    Main.quality = q;
+    Main.applyLow(q === 'low');
+    Main.perf.upT = 0; Main.perf.winT = 0; Main.perf.winN = 0;
+  },
+  cycleQuality: function () {
+    const order = ['auto', 'high', 'low'];
+    Main.setQuality(order[(order.indexOf(Main.quality) + 1) % order.length]);
+  },
+  applyLow: function (low) {
+    Main.low = !!low;
+    World.setLow(Main.low);
+    Hud.resize();
+    Fx.k = Main.low ? CONFIG.render.low.particles : 1;
+    Main.gfxLabel();
+  },
+  gfxLabel: function () {
+    const name = { auto: '자동', high: '높음', low: '낮음 (저사양)' }[Main.quality];
+    const now = Main.quality === 'auto' ? ' · 지금 ' + (Main.low ? '저사양' : '높음') : '';
+    const fps = Main.perf.fps ? ' · ' + Math.round(Main.perf.fps) + 'fps' : '';
+    Core.$('gfx-btn').textContent = '그래픽: ' + name + now + fps;
+  },
+  toast: function (msg, sec) {
+    const el = Core.$('toast');
+    el.textContent = msg;
+    el.classList.remove('off');
+    Main.toastT = sec || 4;
+  },
+
+  // 그린 프레임 사이 간격(ms)으로 fps를 재고, 자동 설정이면 느릴 때 저사양으로 바꾼다
+  measure: function (gap, dt) {
+    const P = Main.perf, A = CONFIG.render.autoLow;
+    if (Main.toastT > 0 && (Main.toastT -= dt) <= 0) Core.$('toast').classList.add('off');
+    if (!gap || gap > CONFIG.sim.maxFrameDt * 1000 || document.hidden) return;   // 탭을 떠났다 온 프레임은 빼고 잰다
+    P.upT += gap / 1000;
+    P.winT += gap / 1000; P.winN++;
+    if (P.winT < A.window) return;
+    P.fps = P.winN / P.winT;
+    P.winT = 0; P.winN = 0;
+    if (Main.quality === 'auto' && !Main.low && P.upT > A.after + A.window && P.fps < A.minFps) {
+      Main.applyLow(true);
+      Main.toast('화면이 느려서 저사양 그래픽으로 바꿨습니다 (Esc → 그래픽에서 바꿀 수 있음)');
+    }
+    Main.gfxLabel();
+  },
 
   // 내 전투기를 만든다 (모델·베이퍼는 한 번만 만들고, 다시 시작할 때는 respawn으로 상태만 되돌린다)
   spawnPlayer: function () {
@@ -2578,18 +2676,27 @@ const Main = {
     requestAnimationFrame(Main.frame);
     const S = CONFIG.sim, minGap = 1000 / CONFIG.render.fpsCap;
     if (Main.lastT && t - Main.lastT < minGap - 2) return;          // 60fps 상한: 너무 빨리 온 프레임은 건너뛴다
-    const dt = Main.lastT ? Math.min((t - Main.lastT) / 1000, S.maxFrameDt) : 0;
+    const gap = Main.lastT ? t - Main.lastT : 0;
+    const dt = Math.min(gap / 1000, S.maxFrameDt);
     Main.lastT = t;
+    Main.measure(gap, dt);
+    const P = Main.perf, t0 = performance.now();
 
     if (!Main.hold && !Main.paused) Main.acc += dt * Main.timeScale;
     let n = 0;
     while (Main.acc >= S.step && n < S.maxSteps) { Main.update(S.step); Main.acc -= S.step; n++; }
     if (n === S.maxSteps) Main.acc = 0;                               // 너무 밀리면 남은 시간은 버린다
+    const t1 = performance.now();
 
     if (Main.player) { Main.syncPlayer(); Cam.update(dt, Main.player); Hud.update(dt, Main.player); }
     Fx.update(Main.simTime, World.camera.position);
     World.update(Main.simTime);
+    const t2 = performance.now();
     World.render();
+    const t3 = performance.now();
+    // 구간별 시간: 게임 계산 / 화면 준비(카메라·HUD·효과) / 3D 그리기 명령
+    P.sim += (t1 - t0 - P.sim) * 0.05; P.view += (t2 - t1 - P.view) * 0.05; P.draw += (t3 - t2 - P.draw) * 0.05;
+    P.frame += (gap - P.frame) * 0.05;
     Main.frames++;
   }
 };

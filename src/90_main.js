@@ -1,5 +1,5 @@
 /* ==========================================================================
- * 메인: 부팅, 메인 루프(물리는 고정 간격, 그리기는 60fps 상한), 추락·다시 시작
+ * 메인: 부팅, 메인 루프(물리는 고정 간격, 그리기는 60fps 상한), 추락·다시 시작, 그래픽 설정(저사양 모드)
  * 입력은 Input(87_input.js), 카메라는 Cam(88_camera.js)이 맡는다
  * ========================================================================== */
 const Main = {
@@ -11,6 +11,11 @@ const Main = {
   player: null,      // 내 전투기
   hold: false,       // true면 게임 시간이 멈춘다 (화면은 계속 그림. 테스트용)
   paused: false,     // 일시정지 (Esc로 마우스 잠금이 풀리면)
+  quality: CONFIG.render.quality,   // 그래픽 설정: auto / high / low
+  low: false,        // 지금 저사양 모드로 그리는지
+  // 성능 재기: 한 프레임에 든 시간(ms, 부드럽게 평균)과 최근 몇 초 평균 fps
+  perf: { fps: 0, frame: 0, sim: 0, view: 0, draw: 0, winT: 0, winN: 0, upT: 0 },
+  toastT: 0,
 
   boot: function () {
     try { World.init(); }
@@ -23,10 +28,59 @@ const Main = {
     Main.spawnPlayer();
     Input.init();
     Hud.init();
+    Main.setQuality(Main.quality);
     requestAnimationFrame(Main.frame);
   },
 
   setPaused: function (on) { Main.paused = !!on; },
+
+  /* ---------- 그래픽 설정 ---------- */
+  // q: 'auto'(높음으로 시작해 느리면 낮춤) / 'high' / 'low'
+  setQuality: function (q) {
+    Main.quality = q;
+    Main.applyLow(q === 'low');
+    Main.perf.upT = 0; Main.perf.winT = 0; Main.perf.winN = 0;
+  },
+  cycleQuality: function () {
+    const order = ['auto', 'high', 'low'];
+    Main.setQuality(order[(order.indexOf(Main.quality) + 1) % order.length]);
+  },
+  applyLow: function (low) {
+    Main.low = !!low;
+    World.setLow(Main.low);
+    Hud.resize();
+    Fx.k = Main.low ? CONFIG.render.low.particles : 1;
+    Main.gfxLabel();
+  },
+  gfxLabel: function () {
+    const name = { auto: '자동', high: '높음', low: '낮음 (저사양)' }[Main.quality];
+    const now = Main.quality === 'auto' ? ' · 지금 ' + (Main.low ? '저사양' : '높음') : '';
+    const fps = Main.perf.fps ? ' · ' + Math.round(Main.perf.fps) + 'fps' : '';
+    Core.$('gfx-btn').textContent = '그래픽: ' + name + now + fps;
+  },
+  toast: function (msg, sec) {
+    const el = Core.$('toast');
+    el.textContent = msg;
+    el.classList.remove('off');
+    Main.toastT = sec || 4;
+  },
+
+  // 그린 프레임 사이 간격(ms)으로 fps를 재고, 자동 설정이면 느릴 때 저사양으로 바꾼다
+  measure: function (gap, dt) {
+    const P = Main.perf, A = CONFIG.render.autoLow;
+    if (Main.toastT > 0 && (Main.toastT -= dt) <= 0) Core.$('toast').classList.add('off');
+    if (!gap || gap > CONFIG.sim.maxFrameDt * 1000 || document.hidden) return;   // 탭을 떠났다 온 프레임은 빼고 잰다
+    P.upT += gap / 1000;
+    P.winT += gap / 1000; P.winN++;
+    if (P.winT < A.window) return;
+    P.fps = P.winN / P.winT;
+    P.winT = 0; P.winN = 0;
+    if (Main.quality === 'auto' && !Main.low && P.upT > A.after + A.window && P.fps < A.minFps) {
+      Main.applyLow(true);
+      Main.toast('화면이 느려서 저사양 그래픽으로 바꿨습니다 (Esc → 그래픽에서 바꿀 수 있음)');
+    }
+    Main.gfxLabel();
+  },
 
   // 내 전투기를 만든다 (모델·베이퍼는 한 번만 만들고, 다시 시작할 때는 respawn으로 상태만 되돌린다)
   spawnPlayer: function () {
@@ -112,18 +166,27 @@ const Main = {
     requestAnimationFrame(Main.frame);
     const S = CONFIG.sim, minGap = 1000 / CONFIG.render.fpsCap;
     if (Main.lastT && t - Main.lastT < minGap - 2) return;          // 60fps 상한: 너무 빨리 온 프레임은 건너뛴다
-    const dt = Main.lastT ? Math.min((t - Main.lastT) / 1000, S.maxFrameDt) : 0;
+    const gap = Main.lastT ? t - Main.lastT : 0;
+    const dt = Math.min(gap / 1000, S.maxFrameDt);
     Main.lastT = t;
+    Main.measure(gap, dt);
+    const P = Main.perf, t0 = performance.now();
 
     if (!Main.hold && !Main.paused) Main.acc += dt * Main.timeScale;
     let n = 0;
     while (Main.acc >= S.step && n < S.maxSteps) { Main.update(S.step); Main.acc -= S.step; n++; }
     if (n === S.maxSteps) Main.acc = 0;                               // 너무 밀리면 남은 시간은 버린다
+    const t1 = performance.now();
 
     if (Main.player) { Main.syncPlayer(); Cam.update(dt, Main.player); Hud.update(dt, Main.player); }
     Fx.update(Main.simTime, World.camera.position);
     World.update(Main.simTime);
+    const t2 = performance.now();
     World.render();
+    const t3 = performance.now();
+    // 구간별 시간: 게임 계산 / 화면 준비(카메라·HUD·효과) / 3D 그리기 명령
+    P.sim += (t1 - t0 - P.sim) * 0.05; P.view += (t2 - t1 - P.view) * 0.05; P.draw += (t3 - t2 - P.draw) * 0.05;
+    P.frame += (gap - P.frame) * 0.05;
     Main.frames++;
   }
 };

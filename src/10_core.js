@@ -13,7 +13,13 @@ const CONFIG = {
     maxPixelRatio: 1.5,   // 해상도 상한
     fov: 62,              // 기본 시야각 (도)
     near: 0.5,
-    far: 200000           // 200km까지 그린다 (높이 날 때 수평선까지 바다가 보이게)
+    far: 200000,          // 200km까지 그린다 (높이 날 때 수평선까지 바다가 보이게)
+    // 그래픽 설정: 'auto'(처음엔 높음, 느리면 알아서 저사양으로) / 'high' / 'low'
+    quality: 'auto',
+    // 저사양 모드: 그리는 해상도를 낮추고(화면 크기는 그대로), 바다 격자·잔물결·폭발 파티클 수를 줄인다
+    low: { maxPixelRatio: 0.8, hudPixelRatio: 1, seaRings: 96, seaSegments: 160, ripples: 6, particles: 0.5 },
+    // 자동: 켜고 after초가 지난 뒤, window초 동안 평균이 minFps보다 낮으면 저사양으로 바꾼다 (다시 높이지는 않는다)
+    autoLow: { after: 4, window: 3, minFps: 45 }
   },
 
   // 시간대: 색은 모두 선형 RGB(0~1, 1보다 크면 더 밝게). sun은 [방위각°, 고도°]

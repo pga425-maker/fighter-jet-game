@@ -42,6 +42,10 @@ const Input = {
     document.addEventListener('mousemove', function (e) { if (Input.locked) Input.mouse(e.movementX || 0, e.movementY || 0); });
     cv.addEventListener('mousedown', function () { if (!Input.locked) Input.lock(); });
     Core.$('menu').addEventListener('click', function () { Input.lock(); });
+    Core.$('gfx-btn').addEventListener('click', function (e) {
+      e.stopPropagation();
+      Main.cycleQuality();
+    });
     Core.$('mode-btn').addEventListener('click', function (e) {
       e.stopPropagation();
       Input.setMode(Input.mode === 'aim' ? 'direct' : 'aim');

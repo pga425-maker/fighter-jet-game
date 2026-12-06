@@ -33,9 +33,14 @@ html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--text);fo
 .menu-box h1{font-size:30px;letter-spacing:-.01em;margin-bottom:4px}
 #menu-state{font-family:var(--font-num);font-size:14px;letter-spacing:.2em;color:var(--hud);min-height:18px}
 #menu-hint{font-size:17px;margin:18px 0 16px;color:var(--text)}
-#mode-btn{display:block;width:100%;text-align:left;font:inherit;font-size:14px;color:var(--text);cursor:pointer;
-  padding:10px 12px;margin-bottom:18px;border:1px solid rgba(157,255,176,.45);background:rgba(157,255,176,.06)}
-#mode-btn:hover{background:rgba(157,255,176,.14)}
+.opt-btn{display:block;width:100%;text-align:left;font:inherit;font-size:14px;color:var(--text);cursor:pointer;
+  padding:10px 12px;margin-bottom:8px;border:1px solid rgba(157,255,176,.45);background:rgba(157,255,176,.06)}
+.opt-btn:hover{background:rgba(157,255,176,.14)}
+.opt-btn:last-of-type{margin-bottom:18px}
+
+/* ---------- 알림 (잠깐 떴다 사라진다. HUD가 비어 있고 메뉴와도 안 겹치는 왼쪽 위) ---------- */
+#toast{position:fixed;left:16px;top:16px;max-width:min(420px,60vw);padding:9px 16px;font-size:15px;line-height:1.45;
+  color:var(--text);background:rgba(5,11,18,.78);border-left:3px solid var(--hud);pointer-events:none}
 .keys{display:grid;grid-template-columns:auto 1fr;gap:5px 16px;font-size:14px;color:rgba(233,241,246,.82)}
 .keys b{font-family:var(--font-num);font-weight:600;color:var(--hud);white-space:nowrap}
 
@@ -59,7 +64,8 @@ html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--text);fo
     <div id="menu-state"></div>
     <h1>전투기 비행 전투</h1>
     <p id="menu-hint">클릭하면 시작합니다</p>
-    <button id="mode-btn" type="button"></button>
+    <button id="mode-btn" class="opt-btn" type="button"></button>
+    <button id="gfx-btn" class="opt-btn" type="button"></button>
     <div class="keys">
       <b>마우스</b><span>가고 싶은 방향 (원 = 조준, W 모양 = 기수, 날개 달린 원 = 실제 진행 방향)</span>
       <b>W / S</b><span>가속 / 감속. 최저 속도에서 S를 계속 누르면 에어브레이크</span>
@@ -72,6 +78,8 @@ html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--text);fo
     </div>
   </div>
 </div>
+
+<div id="toast" class="off"></div>
 
 <div id="fatal" class="overlay off">
   <div class="panel">

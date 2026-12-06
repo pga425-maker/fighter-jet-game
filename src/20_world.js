@@ -53,6 +53,7 @@ const World = {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     World.pixelRatio = Math.min(window.devicePixelRatio || 1, R.maxPixelRatio);
     renderer.setPixelRatio(World.pixelRatio);
+    World.low = false;
     World.renderer = renderer;
 
     World.scene = new THREE.Scene();
@@ -74,6 +75,20 @@ const World = {
 
     World.resize();
     window.addEventListener('resize', World.resize);
+  },
+
+  // 저사양 모드 켜고 끄기: 그리는 해상도, 바다 격자 촘촘함, 잔물결 수
+  setLow: function (low) {
+    const R = CONFIG.render, L = R.low, S = CONFIG.sea, changed = World.low !== !!low;
+    World.low = !!low;
+    World.pixelRatio = Math.min(window.devicePixelRatio || 1, low ? L.maxPixelRatio : R.maxPixelRatio);
+    World.renderer.setPixelRatio(World.pixelRatio);
+    World.resize();
+    if (!changed) return;
+    const old = World.sea.geometry;
+    World.sea.geometry = World.seaGeometry(low ? L.seaRings : S.rings, low ? L.seaSegments : S.segments);
+    old.dispose();
+    World.sea.material.uniforms.uRipN.value = low ? Math.min(L.ripples, S.ripple.length) : S.ripple.length;
   },
 
   resize: function () {
@@ -132,7 +147,8 @@ const World = {
     World.scene.environment = rt.texture;
   },
 
-  /* ---------- 하늘: 카메라를 감싸는 공. 항상 맨 뒤(먼 평면)에 그린다 ---------- */
+  /* ---------- 하늘: 카메라를 감싸는 공. 항상 맨 뒤(먼 평면)에 놓는다 ----------
+   * 바다·기체를 먼저 그리고 하늘을 나중에 그린다. 그러면 바다에 가려진 하늘 픽셀은 깊이 검사에서 바로 빠져 계산하지 않는다 */
   makeSky: function () {
     const mat = new THREE.ShaderMaterial({
       uniforms: World.U,
@@ -160,11 +176,11 @@ const World = {
         '  }\n' +
         '  gl_FragColor = vec4(col, 1.0);' + World.GLSL_OUT +
         '}\n',
-      side: THREE.BackSide, depthTest: false, depthWrite: false
+      side: THREE.BackSide, depthTest: true, depthWrite: false
     });
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(1000, 48, 24), mat);
     mesh.frustumCulled = false;
-    mesh.renderOrder = -1000;
+    mesh.renderOrder = 9;      // 불투명한 것들 중 맨 마지막 (반투명 효과는 그 뒤에 따로 그려진다)
     World.sky = mesh;
     World.scene.add(mesh);
   },
@@ -182,8 +198,8 @@ const World = {
   },
 
   // 카메라 중심 원형 격자: 반지름이 지수적으로 커져서 가까이는 촘촘하고 멀리는 성기다
-  seaGeometry: function () {
-    const S = CONFIG.sea, nr = S.rings, ns = S.segments, ea = Math.exp(S.spread) - 1;
+  seaGeometry: function (nr, ns) {
+    const S = CONFIG.sea, ea = Math.exp(S.spread) - 1;
     const pos = new Float32Array(((nr + 1) * ns + 1) * 3);
     let o = 3;                                                           // 0번 점은 가운데 (0,0,0)
     for (let r = 1; r <= nr + 1; r++) {
@@ -215,6 +231,7 @@ const World = {
       uRip: { value: rp.w }, uRipW: { value: rp.om },
       uSwellFade: { value: new THREE.Vector2(S.swellFade[0], S.swellFade[1]) },
       uRipFade: { value: S.rippleFade },
+      uRipN: { value: S.ripple.length },   // 계산할 잔물결 수 (저사양에서 짧은 물결을 뺀다)
       uSpec: { value: new THREE.Vector2(S.sunSpec[0], S.sunSpec[1]) }
     }, World.U);
     const defs = '#define NSW ' + S.swell.length + '\n#define NRP ' + S.ripple.length + '\n';
@@ -234,7 +251,7 @@ const World = {
         '}\n',
       fragmentShader: defs +
         'uniform vec4 uSwell[NSW];\nuniform float uSwellW[NSW];\nuniform vec4 uRip[NRP];\nuniform float uRipW[NRP];\n' +
-        'uniform vec2 uSwellFade;\nuniform float uRipFade;\nuniform vec2 uSpec;\nuniform float uTime;\nuniform float uFogD;\nuniform float uSeaR;\n' +
+        'uniform vec2 uSwellFade;\nuniform float uRipFade;\nuniform int uRipN;\nuniform vec2 uSpec;\nuniform float uTime;\nuniform float uFogD;\nuniform float uSeaR;\n' +
         'uniform vec3 uSunCol;\nuniform vec3 uWater;\n' + World.GLSL_SKY +
         'varying vec3 vWorld;\n' +
         'void main(){\n' +
@@ -243,11 +260,14 @@ const World = {
         '  vec3 V = toCam / dist;\n' +
         '  vec2 p = vWorld.xz;\n' +
         // 수면 기울기: 파도마다 높이를 미분해 더한다. 파장에 비해 먼 곳의 파도는 빼서 깜빡거림을 막는다
+        // (완전히 사라지는 거리부터는 계산 자체를 건너뛴다. 화면의 대부분인 먼 바다가 훨씬 가벼워진다)
         '  vec2 g = vec2(0.0);\n' +
         '  for (int i = 0; i < NSW; i++) { vec4 w = uSwell[i]; float L = 6.2832 / w.z;\n' +
+        '    if (dist >= L * uRipFade) continue;\n' +
         '    float f = 1.0 - smoothstep(L * uRipFade * 0.4, L * uRipFade, dist);\n' +
         '    g += w.xy * (w.w * w.z * cos(dot(w.xy, p) * w.z - uSwellW[i] * uTime) * f); }\n' +
-        '  for (int i = 0; i < NRP; i++) { vec4 w = uRip[i]; float L = 6.2832 / w.z;\n' +
+        '  for (int i = 0; i < NRP; i++) { if (i >= uRipN) break; vec4 w = uRip[i]; float L = 6.2832 / w.z;\n' +
+        '    if (dist >= L * uRipFade) continue;\n' +
         '    float f = 1.0 - smoothstep(L * uRipFade * 0.4, L * uRipFade, dist);\n' +
         '    g += w.xy * (w.w * w.z * cos(dot(w.xy, p) * w.z - uRipW[i] * uTime) * f); }\n' +
         '  vec3 N = normalize(vec3(-g.x, 1.0, -g.y));\n' +
@@ -271,11 +291,11 @@ const World = {
         '  float fd = uFogD * mix(1.0, 0.42, smoothstep(300.0, 8000.0, cameraPosition.y));\n' +
         '  float fog = 1.0 - exp(-pow(dist * fd, 2.0));\n' +
         '  fog = max(fog, smoothstep(uSeaR * 0.55, uSeaR * 0.97, length(vWorld.xz - cameraPosition.xz)));\n' +
-        '  col = mix(col, skyBase(hd), fog);\n' +
+        '  if (fog > 0.002) col = mix(col, skyBase(hd), fog);\n' +
         '  gl_FragColor = vec4(col, 1.0);' + World.GLSL_OUT +
         '}\n'
     });
-    const mesh = new THREE.Mesh(World.seaGeometry(), mat);
+    const mesh = new THREE.Mesh(World.seaGeometry(S.rings, S.segments), mat);
     mesh.frustumCulled = false;
     mesh.renderOrder = -900;
     World.sea = mesh;

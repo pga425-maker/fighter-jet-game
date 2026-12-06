@@ -14,6 +14,8 @@ export async function open(opts = {}) {
   page.on('pageerror', e => logs.push('[pageerror] ' + e.message + '\n' + (e.stack || '')));
   await page.route('**/three.min.js', r => r.fulfill({ body: three, contentType: 'application/javascript' }));
   await page.goto('file://' + (opts.file || ROOT + '/tools/test.html'));
+  // 테스트용 소프트웨어 그래픽(swiftshader)은 원래 느려서 '자동' 그래픽이 저사양으로 바꿔 버린다. 테스트본은 따로 정하지 않으면 '높음'에 고정한다
+  if (!opts.file) await page.evaluate(q => window.__dbg.Main.setQuality(q), opts.quality || 'high');
   await page.waitForTimeout(opts.wait || 1500);
   return { browser, page, logs };
 }

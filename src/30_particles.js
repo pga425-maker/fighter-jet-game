@@ -4,6 +4,7 @@
  * ========================================================================== */
 const Fx = {
   trails: [],
+  k: 1,                  // 폭발 파티클 수 배율 (저사양 모드에서 줄인다)
   pools: {},             // fire(더하기 합성, 빛나는 불꽃) / smoke(보통 합성, 연기·물보라)
   lastT: 0,
 
@@ -89,6 +90,7 @@ const Fx = {
       this.max = o.max;
       this.p = [];
       this.free = [];
+      this.dirty = false;          // 지난 프레임에 살아 있는 점이 있었는지
       for (let i = 0; i < this.max; i++) { this.p.push({ alive: false }); this.free.push(this.max - 1 - i); }
       this.posArr = new Float32Array(this.max * 3);
       this.sizeArr = new Float32Array(this.max);
@@ -131,6 +133,10 @@ const Fx = {
     }
 
     update(dt) {
+      // 살아 있는 점이 없으면 계산도 GPU 업로드도 하지 않는다 (마지막 점이 사라진 프레임에만 한 번 지운다)
+      const live = this.max - this.free.length;
+      if (!live && !this.dirty) return;
+      this.dirty = live > 0;
       const P = this.posArr, S = this.sizeArr, C = this.colArr;
       for (let i = 0; i < this.max; i++) {
         const q = this.p[i];
@@ -173,23 +179,23 @@ const Fx = {
     size = size || 1;
     const F = Fx.pools.fire, S = Fx.pools.smoke, R = Core.rnd;
     const vx = v ? v.x * 0.25 : 0, vy = v ? v.y * 0.25 : 0, vz = v ? v.z * 0.25 : 0;
-    const water = p.y < 25;
+    const water = p.y < 25, n = function (c) { return Math.round(c * Fx.k); };
     // 번쩍이는 불덩이
-    for (let i = 0; i < 46; i++) {
+    for (let i = 0, m = n(46); i < m; i++) {
       const d = Fx._dir(), sp = (8 + R() * 34) * size;
       F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx + d[0] * sp, vy: vy + (water ? Math.abs(d[1]) * 0.8 : d[1]) * sp, vz: vz + d[2] * sp,
         life: 0.45 + R() * 0.75, s0: (3 + R() * 3) * size, s1: (9 + R() * 8) * size, drag: 2.2, rise: 3,
         c0: [5.0, 4.2, 2.6, 1.0], c1: [3.2, 1.2, 0.25, 0.85], c2: [0.6, 0.12, 0.02, 0] });
     }
     // 불티 (작고 빠르게 날아가며 떨어진다)
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0, m = n(30); i < m; i++) {
       const d = Fx._dir(), sp = (30 + R() * 55) * size;
       F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx + d[0] * sp, vy: vy + (d[1] * 0.5 + 0.6) * sp, vz: vz + d[2] * sp,
         life: 0.8 + R() * 1.0, s0: 0.9 * size, s1: 0.4 * size, drag: 0.9, grav: 9.8,
         c0: [4.0, 2.6, 1.0, 1.0], c1: [2.4, 0.9, 0.2, 0.9], c2: [0.8, 0.2, 0.05, 0] });
     }
     // 검은 연기
-    for (let i = 0; i < 34; i++) {
+    for (let i = 0, m = n(34); i < m; i++) {
       const d = Fx._dir(), sp = (4 + R() * 14) * size;
       S.spawn({ x: p.x + d[0] * 3 * size, y: p.y + Math.abs(d[1]) * 3 * size, z: p.z + d[2] * 3 * size, vx: vx * 0.5 + d[0] * sp, vy: Math.abs(d[1]) * sp + 3, vz: vz * 0.5 + d[2] * sp,
         life: 3.5 + R() * 3.0, s0: (5 + R() * 4) * size, s1: (20 + R() * 16) * size, drag: 0.8, rise: 2.2,
@@ -197,15 +203,15 @@ const Fx = {
     }
     if (!water) return;
     // 물기둥 (위로 솟았다가 떨어진다)
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0, m = n(60); i < m; i++) {
       const a = R() * Math.PI * 2, r = R() * 4 * size, sp = (14 + R() * 30) * size;
       S.spawn({ x: p.x + Math.cos(a) * r, y: 1, z: p.z + Math.sin(a) * r, vx: Math.cos(a) * sp * 0.25 + vx * 0.3, vy: sp, vz: Math.sin(a) * sp * 0.25 + vz * 0.3,
         life: 1.6 + R() * 1.4, s0: (2 + R() * 2) * size, s1: (7 + R() * 7) * size, drag: 0.6, grav: 9.8,
         c0: [0.95, 0.97, 1.0, 0.9], c1: [0.85, 0.9, 0.95, 0.7], c2: [0.8, 0.85, 0.9, 0] });
     }
     // 물안개 고리
-    for (let i = 0; i < 26; i++) {
-      const a = (i / 26) * Math.PI * 2, sp = (9 + R() * 6) * size;
+    for (let i = 0, m = n(26); i < m; i++) {
+      const a = (i / m) * Math.PI * 2, sp = (9 + R() * 6) * size;
       S.spawn({ x: p.x, y: 1.5, z: p.z, vx: Math.cos(a) * sp, vy: 1 + R() * 2, vz: Math.sin(a) * sp,
         life: 2.5 + R() * 1.5, s0: 4 * size, s1: (16 + R() * 8) * size, drag: 1.1,
         c0: [0.9, 0.93, 0.96, 0.55], c1: [0.85, 0.89, 0.93, 0.35], c2: [0.8, 0.85, 0.9, 0] });

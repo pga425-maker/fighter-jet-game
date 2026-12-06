@@ -26,7 +26,7 @@ const Hud = {
   },
 
   resize: function () {
-    Hud.dpr = Math.min(2, window.devicePixelRatio || 1);
+    Hud.dpr = Math.min(Main.low ? CONFIG.render.low.hudPixelRatio : 2, window.devicePixelRatio || 1);
     Hud.W = window.innerWidth; Hud.H = window.innerHeight;
     Hud.cv.width = Math.round(Hud.W * Hud.dpr); Hud.cv.height = Math.round(Hud.H * Hud.dpr);
     Hud.s = Core.clamp(Math.min(Hud.W, Hud.H) / 720, 0.75, 1.6);
