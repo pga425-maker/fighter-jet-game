@@ -11,6 +11,8 @@ const fly = (frames, setup) => page.evaluate(([frames, setup]) => {
 await page.evaluate(() => {
   const d = window.__dbg; d.Main.hold = true;
   window.__sync = d.Main.syncPlayer; d.Main.syncPlayer = function () {};   // 게임 화면이 카메라를 덮어쓰지 않게
+  window.__cam = d.Cam.update; d.Cam.update = function () {};
+  d.Input.active = false; d.Input.showMenu(false);                     // 조종 입력은 이 도구가 p.inp에 직접 넣는다
   d.World.setEnv('sunset');
   d.Flight.place(d.Main.player.fs, 0, 1500, 0, 250 * Math.PI / 180, 240); d.Main.player.fs.thrust = 150000;
 });
@@ -26,7 +28,7 @@ await fly(40, { ab: true });
 await view(160, 8, 22); await shot(page, 'fl_ab.png', 200); names.push('fl_ab.png');
 await view(110, 4, 30); await shot(page, 'fl_ab_side.png', 200); names.push('fl_ab_side.png');
 await fly(70, { ab: true, pitch: 1, roll: 0 });
-await page.evaluate(() => window.__sync());          // 기본 추격 카메라
+await page.evaluate(() => { const d = window.__dbg; window.__sync(); d.Cam.ready = false; window.__cam(1 / 60, d.Main.player); });   // 게임의 3인칭 카메라
 await shot(page, 'fl_pull_chase.png', 200); names.push('fl_pull_chase.png');
 await view(200, 25, 34); await shot(page, 'fl_pull_vapor.png', 200); names.push('fl_pull_vapor.png');
 const st = await page.evaluate(() => { const fs = window.__dbg.Main.player.fs; return { g: fs.gShow.toFixed(1), kt: Math.round(fs.speed * 1.944), vapor: window.__dbg.Flight.vapor(fs).toFixed(2), ab: fs.abK.toFixed(2) }; });

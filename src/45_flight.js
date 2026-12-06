@@ -33,7 +33,8 @@ const Flight = {
   },
 
   // 조종 입력: pitch·roll·yaw -1~1, throttle 0~1, ab 애프터버너, brake 에어브레이크 0~1
-  input: function () { return { pitch: 0, roll: 0, yaw: 0, throttle: 0.8, ab: false, brake: 0 }; },
+  // pitchRate: 숫자를 넣으면 조종 컴퓨터 대신 그 속도(rad/s)로 기수를 돌린다 (코브라 같은 특수 기동). 보통은 null
+  input: function () { return { pitch: 0, roll: 0, yaw: 0, throttle: 0.8, ab: false, brake: 0, pitchRate: null }; },
 
   // 위치·방향·속도를 정한다 (heading: 방위각 rad, 0 = -Z 쪽)
   place: function (fs, x, y, z, heading, speed) {
@@ -82,7 +83,8 @@ const Flight = {
     const aLim = P.alphaLimit * Core.DEG;
     const aCmd = Core.clamp(nCmd * m * F.G / (qS * P.clAlpha + 1e-6), -aLim * 0.6, aLim);
     const pathRate = fs.acc.dot(up) / V;                                         // 진로가 위쪽(몸체 기준)으로 꺾이는 빠르기
-    const pitchCmd = Core.clamp(pathRate + P.alphaGain * (aCmd - alpha), -P.pitchRateMax * eff, P.pitchRateMax * eff);
+    let pitchCmd = Core.clamp(pathRate + P.alphaGain * (aCmd - alpha), -P.pitchRateMax * eff, P.pitchRateMax * eff);
+    if (typeof inp.pitchRate === 'number') pitchCmd = inp.pitchRate;            // 특수 기동(코브라): 조종 컴퓨터 제한을 끄고 기수 회전 속도를 바로 정한다
     const rollCmd = inp.roll * P.rollRateMax * eff;
     const yawCmd = inp.yaw * P.yawRateMax * eff + P.sideslipDamp * beta;         // 옆미끄러짐은 저절로 바로잡는다
     fs.rate.x += (pitchCmd - fs.rate.x) * (1 - Math.exp(-P.pitchResp * dt));
@@ -123,7 +125,9 @@ const Flight = {
     const CL = F.liftCoef(alpha);
     const mach = V / F.soundSpeed(h);
     const wave = P.waveDrag * Core.clamp((mach - 0.8) / 0.25, 0, 1) * (1 - 0.3 * Core.clamp((mach - 1.2) / 0.4, 0, 1));
-    const CD = P.cd0 + P.kInduced * CL * CL + P.cdBrake * fs.brake + P.cdStore * fs.stores + wave;
+    const sa = Math.sin(alpha), ss = Math.sin(P.alphaStall * Core.DEG);
+    const post = P.cdPost * Math.max(0, sa * sa - ss * ss);                     // 실속각을 넘으면 판처럼 공기를 막는다
+    const CD = P.cd0 + P.kInduced * CL * CL + P.cdBrake * fs.brake + P.cdStore * fs.stores + wave + post;
     const f = F._f.set(0, 0, 0);
     const liftDir = F._t.crossVectors(right, vd).normalize();                   // 진로와 날개에 수직
     f.addScaledVector(liftDir, qS * CL);

@@ -21,6 +21,29 @@ html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--text);fo
 #hud{position:fixed;inset:0;pointer-events:none}
 .off{display:none !important}
 
+/* ---------- 조준원·기수 표시 (화면 위치는 Cam이 transform으로 옮긴다) ---------- */
+.mark{position:absolute;left:0;top:0;will-change:transform}
+#aim{width:30px;height:30px;margin:-15px 0 0 -15px;border:2px solid rgba(157,255,176,.85);border-radius:50%;
+  box-shadow:0 0 0 1px rgba(0,0,0,.25)}
+#aim::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:var(--hud)}
+#nose{width:34px;height:34px;margin:-17px 0 0 -17px}
+#nose::before,#nose::after{content:"";position:absolute}
+#nose::before{left:0;right:0;top:16px;height:2px;background:linear-gradient(90deg,var(--hud) 0 36%,transparent 36% 64%,var(--hud) 64% 100%)}
+#nose::after{left:16px;top:4px;width:2px;height:9px;background:var(--hud)}
+
+/* ---------- 처음·일시정지 화면 ---------- */
+#menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;cursor:pointer;
+  background:linear-gradient(90deg,rgba(5,11,18,.86) 0%,rgba(5,11,18,.62) 55%,rgba(5,11,18,.25) 100%)}
+.menu-box{width:min(560px,92vw);padding:30px 34px;border-left:3px solid var(--hud);background:rgba(5,11,18,.55)}
+.menu-box h1{font-size:30px;letter-spacing:-.01em;margin-bottom:4px}
+#menu-state{font-family:var(--font-num);font-size:14px;letter-spacing:.2em;color:var(--hud);min-height:18px}
+#menu-hint{font-size:17px;margin:18px 0 16px;color:var(--text)}
+#mode-btn{display:block;width:100%;text-align:left;font:inherit;font-size:14px;color:var(--text);cursor:pointer;
+  padding:10px 12px;margin-bottom:18px;border:1px solid rgba(157,255,176,.45);background:rgba(157,255,176,.06)}
+#mode-btn:hover{background:rgba(157,255,176,.14)}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:5px 16px;font-size:14px;color:rgba(233,241,246,.82)}
+.keys b{font-family:var(--font-num);font-weight:600;color:var(--hud);white-space:nowrap}
+
 /* ---------- 오류 화면 ---------- */
 .overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(5,11,18,.82)}
 .panel{max-width:520px;padding:28px 32px;border-left:3px solid var(--warn);background:rgba(5,11,18,.9)}
@@ -30,7 +53,29 @@ html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--text);fo
 </head>
 <body>
 <canvas id="game" tabindex="0"></canvas>
-<div id="hud"></div>
+<div id="hud">
+  <div id="nose" class="mark off"></div>
+  <div id="aim" class="mark off"></div>
+</div>
+
+<div id="menu">
+  <div class="menu-box">
+    <div id="menu-state"></div>
+    <h1>전투기 비행 전투</h1>
+    <p id="menu-hint">클릭하면 시작합니다</p>
+    <button id="mode-btn" type="button"></button>
+    <div class="keys">
+      <b>마우스</b><span>가고 싶은 방향 (원 = 조준, 십자 = 기수)</span>
+      <b>W / S</b><span>가속 / 감속. 최저 속도에서 S를 계속 누르면 에어브레이크</span>
+      <b>A / D</b><span>좌우 기울기 (롤)</span>
+      <b>Q / E</b><span>좌우 요 (러더)</span>
+      <b>Shift</b><span>애프터버너 (누르는 동안)</span>
+      <b>Space</b><span>회피 기동: 느리면 코브라, 빠르면 배럴롤</span>
+      <b>C</b><span>시점 바꾸기 (3인칭 / 콕핏)</span>
+      <b>Esc</b><span>일시정지</span>
+    </div>
+  </div>
+</div>
 
 <div id="fatal" class="overlay off">
   <div class="panel">

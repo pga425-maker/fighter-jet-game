@@ -1,9 +1,11 @@
 /* ==========================================================================
- * 효과(Fx): 날개 끝 베이퍼 같은 꼬리 리본
- * (폭발·연기 트레일·예광탄은 Phase 2에서 여기에 더한다)
+ * 효과(Fx): 날개 끝 베이퍼 같은 꼬리 리본, 파티클 풀(불꽃·연기·물보라), 폭발
+ * (미사일 연기 트레일·예광탄은 Phase 2에서 여기에 더한다)
  * ========================================================================== */
 const Fx = {
   trails: [],
+  pools: {},             // fire(더하기 합성, 빛나는 불꽃) / smoke(보통 합성, 연기·물보라)
+  lastT: 0,
 
   /* ---------- 꼬리 리본 ----------
    * 매 프레임 한 점씩 남기고, 점은 life초 동안 옅어지며 퍼진다.
@@ -79,7 +81,145 @@ const Fx = {
     }
   },
 
+  /* ---------- 파티클 풀 ----------
+   * 미리 max개 자리를 만들어 두고 돌려 쓴다 (매번 새로 만들지 않아 느려지지 않는다)
+   * 점마다 위치·속도·수명·크기(처음→끝)·색(처음→중간→끝, rgba)을 가진다. 크기 단위는 m */
+  Pool: class {
+    constructor(o) {
+      this.max = o.max;
+      this.p = [];
+      this.free = [];
+      for (let i = 0; i < this.max; i++) { this.p.push({ alive: false }); this.free.push(this.max - 1 - i); }
+      this.posArr = new Float32Array(this.max * 3);
+      this.sizeArr = new Float32Array(this.max);
+      this.colArr = new Float32Array(this.max * 4);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(this.posArr, 3));
+      geo.setAttribute('aSize', new THREE.BufferAttribute(this.sizeArr, 1));
+      geo.setAttribute('aCol', new THREE.BufferAttribute(this.colArr, 4));
+      this.geo = geo;
+      this.mat = new THREE.ShaderMaterial({
+        uniforms: { uScale: { value: 600 }, uSoft: { value: o.soft || 0.15 } },
+        vertexShader:
+          'attribute float aSize;\nattribute vec4 aCol;\nuniform float uScale;\nvarying vec4 vCol;\n' +
+          'void main(){ vCol = aCol; vec4 mv = modelViewMatrix * vec4(position, 1.0);\n' +
+          '  gl_PointSize = aCol.a > 0.002 ? clamp(aSize * uScale / max(0.5, -mv.z), 1.0, 900.0) : 0.0;\n' +
+          '  gl_Position = projectionMatrix * mv; }\n',
+        fragmentShader:
+          'uniform float uSoft;\nvarying vec4 vCol;\n' +
+          'void main(){ vec2 d = gl_PointCoord * 2.0 - 1.0; float r = dot(d, d);\n' +
+          '  if (r > 1.0) discard;\n' +
+          '  float a = vCol.a * smoothstep(1.0, uSoft, r);\n' +
+          '  gl_FragColor = vec4(vCol.rgb, a);' + World.GLSL_OUT + '}\n',
+        transparent: true, depthWrite: false,
+        blending: o.additive ? THREE.AdditiveBlending : THREE.NormalBlending
+      });
+      this.mesh = new THREE.Points(geo, this.mat);
+      this.mesh.frustumCulled = false;
+      this.mesh.renderOrder = o.additive ? 12 : 11;
+      World.scene.add(this.mesh);
+    }
+
+    // o: { x,y,z, vx,vy,vz, life, s0, s1, c0, c1, c2 ([r,g,b,a] 선형색), drag(1/s), grav(m/s², 아래로 +), rise(뜨는 힘) }
+    spawn(o) {
+      if (!this.free.length) return;
+      const i = this.free.pop(), q = this.p[i];
+      q.alive = true; q.age = 0;
+      q.x = o.x; q.y = o.y; q.z = o.z; q.vx = o.vx || 0; q.vy = o.vy || 0; q.vz = o.vz || 0;
+      q.life = o.life; q.s0 = o.s0; q.s1 = o.s1; q.c0 = o.c0; q.c1 = o.c1 || o.c0; q.c2 = o.c2 || q.c1;
+      q.drag = o.drag || 0; q.grav = o.grav || 0; q.rise = o.rise || 0;
+    }
+
+    update(dt) {
+      const P = this.posArr, S = this.sizeArr, C = this.colArr;
+      for (let i = 0; i < this.max; i++) {
+        const q = this.p[i];
+        if (!q.alive) { C[i * 4 + 3] = 0; continue; }
+        q.age += dt;
+        if (q.age >= q.life || q.y < -2) { q.alive = false; this.free.push(i); C[i * 4 + 3] = 0; continue; }
+        const k = Math.exp(-q.drag * dt);
+        q.vx *= k; q.vy = q.vy * k + (q.rise - q.grav) * dt; q.vz *= k;
+        q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt;
+        const t = q.age / q.life;
+        P[i * 3] = q.x; P[i * 3 + 1] = q.y; P[i * 3 + 2] = q.z;
+        S[i] = q.s0 + (q.s1 - q.s0) * Math.sqrt(t);
+        // 색: 처음 → 가운데(t=0.35) → 끝
+        const a = t < 0.35 ? q.c0 : q.c1, b = t < 0.35 ? q.c1 : q.c2, u = t < 0.35 ? t / 0.35 : (t - 0.35) / 0.65;
+        for (let c = 0; c < 4; c++) C[i * 4 + c] = a[c] + (b[c] - a[c]) * u;
+      }
+      this.geo.attributes.position.needsUpdate = true;
+      this.geo.attributes.aSize.needsUpdate = true;
+      this.geo.attributes.aCol.needsUpdate = true;
+    }
+
+    count() { return this.max - this.free.length; }
+  },
+
+  init: function () {
+    Fx.pools.fire = new Fx.Pool({ max: 400, additive: true, soft: 0.05 });
+    Fx.pools.smoke = new Fx.Pool({ max: 500, additive: false, soft: 0.25 });
+  },
+
+  // 방향이 고른 무작위 단위 벡터
+  _dir: function () {
+    const u = Core.rnd() * 2 - 1, a = Core.rnd() * Math.PI * 2, r = Math.sqrt(1 - u * u);
+    return [r * Math.cos(a), u, r * Math.sin(a)];
+  },
+
+  /* ---------- 폭발 ----------
+   * p: 위치, v: 폭발한 물체의 속도(파편이 그 방향으로 쏠린다), size: 크기 배율 (전투기 1)
+   * 바다 가까이(water)면 물기둥·물보라가 함께 솟는다 */
+  explode: function (p, v, size) {
+    size = size || 1;
+    const F = Fx.pools.fire, S = Fx.pools.smoke, R = Core.rnd;
+    const vx = v ? v.x * 0.25 : 0, vy = v ? v.y * 0.25 : 0, vz = v ? v.z * 0.25 : 0;
+    const water = p.y < 25;
+    // 번쩍이는 불덩이
+    for (let i = 0; i < 46; i++) {
+      const d = Fx._dir(), sp = (8 + R() * 34) * size;
+      F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx + d[0] * sp, vy: vy + (water ? Math.abs(d[1]) * 0.8 : d[1]) * sp, vz: vz + d[2] * sp,
+        life: 0.45 + R() * 0.75, s0: (3 + R() * 3) * size, s1: (9 + R() * 8) * size, drag: 2.2, rise: 3,
+        c0: [5.0, 4.2, 2.6, 1.0], c1: [3.2, 1.2, 0.25, 0.85], c2: [0.6, 0.12, 0.02, 0] });
+    }
+    // 불티 (작고 빠르게 날아가며 떨어진다)
+    for (let i = 0; i < 30; i++) {
+      const d = Fx._dir(), sp = (30 + R() * 55) * size;
+      F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx + d[0] * sp, vy: vy + (d[1] * 0.5 + 0.6) * sp, vz: vz + d[2] * sp,
+        life: 0.8 + R() * 1.0, s0: 0.9 * size, s1: 0.4 * size, drag: 0.9, grav: 9.8,
+        c0: [4.0, 2.6, 1.0, 1.0], c1: [2.4, 0.9, 0.2, 0.9], c2: [0.8, 0.2, 0.05, 0] });
+    }
+    // 검은 연기
+    for (let i = 0; i < 34; i++) {
+      const d = Fx._dir(), sp = (4 + R() * 14) * size;
+      S.spawn({ x: p.x + d[0] * 3 * size, y: p.y + Math.abs(d[1]) * 3 * size, z: p.z + d[2] * 3 * size, vx: vx * 0.5 + d[0] * sp, vy: Math.abs(d[1]) * sp + 3, vz: vz * 0.5 + d[2] * sp,
+        life: 3.5 + R() * 3.0, s0: (5 + R() * 4) * size, s1: (20 + R() * 16) * size, drag: 0.8, rise: 2.2,
+        c0: [0.08, 0.07, 0.06, 0.0], c1: [0.06, 0.055, 0.05, 0.75], c2: [0.10, 0.10, 0.10, 0] });
+    }
+    if (!water) return;
+    // 물기둥 (위로 솟았다가 떨어진다)
+    for (let i = 0; i < 60; i++) {
+      const a = R() * Math.PI * 2, r = R() * 4 * size, sp = (14 + R() * 30) * size;
+      S.spawn({ x: p.x + Math.cos(a) * r, y: 1, z: p.z + Math.sin(a) * r, vx: Math.cos(a) * sp * 0.25 + vx * 0.3, vy: sp, vz: Math.sin(a) * sp * 0.25 + vz * 0.3,
+        life: 1.6 + R() * 1.4, s0: (2 + R() * 2) * size, s1: (7 + R() * 7) * size, drag: 0.6, grav: 9.8,
+        c0: [0.95, 0.97, 1.0, 0.9], c1: [0.85, 0.9, 0.95, 0.7], c2: [0.8, 0.85, 0.9, 0] });
+    }
+    // 물안개 고리
+    for (let i = 0; i < 26; i++) {
+      const a = (i / 26) * Math.PI * 2, sp = (9 + R() * 6) * size;
+      S.spawn({ x: p.x, y: 1.5, z: p.z, vx: Math.cos(a) * sp, vy: 1 + R() * 2, vz: Math.sin(a) * sp,
+        life: 2.5 + R() * 1.5, s0: 4 * size, s1: (16 + R() * 8) * size, drag: 1.1,
+        c0: [0.9, 0.93, 0.96, 0.55], c1: [0.85, 0.89, 0.93, 0.35], c2: [0.8, 0.85, 0.9, 0] });
+    }
+  },
+
+  // t: 게임 시간 (멈추면 효과도 멈춘다), cam: 카메라 위치
   update: function (t, cam) {
+    const dt = Math.max(0, Math.min(0.1, t - Fx.lastT));
+    Fx.lastT = t;
     for (let i = 0; i < Fx.trails.length; i++) Fx.trails[i].update(t, cam);
+    // 점 크기 환산: 화면 높이(px) ÷ (2·tan(시야각/2)) → 1m가 1m 거리에서 몇 px인지
+    const c = World.camera, h = World.renderer.domElement.height;
+    const scale = h / (2 * Math.tan(c.fov * Core.DEG / 2));
+    for (const k in Fx.pools) { Fx.pools[k].mat.uniforms.uScale.value = scale; Fx.pools[k].update(dt); }
   }
 };

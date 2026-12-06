@@ -94,12 +94,57 @@ const CONFIG = {
     pitchResp: 6, rollResp: 7, yawResp: 3,   // 조종 반응 빠르기
     sideslipDamp: 2.5,    // 옆미끄러짐을 자동으로 바로잡는 세기
     sideForce: 1.6,       // 옆미끄러짐에 맞서는 옆힘 계수
+    cdPost: 1.3,          // 실속각을 넘은 큰 받음각에서 기체가 판처럼 공기를 막는 항력 (코브라 기동 때 속도가 확 준다)
     crashY: 2.0,          // 이 높이 아래로 내려가면 바다에 충돌
     // 애프터버너 게이지 (A 방식): 쓰면 줄고 끄면 다시 찬다. 계속 쓰면 과열로 잠깐 못 쓴다
     ab: { duration: 12, regen: 18, regenDelay: 1.0, heatRate: 1 / 9, coolRate: 1 / 5, unlock: 0.4 },
     // 날개 끝 베이퍼: 이 G부터 생기기 시작해서 +3G에서 가장 진하다
     vaporG: 4.5
-  }
+  },
+
+  // 조작 (PC: 키보드 + 마우스)
+  input: {
+    mode: 'aim',          // 'aim' 마우스 에임: 커서 쪽으로 기체가 알아서 돈다 / 'direct' 마우스 직접 조종: 마우스가 조종간
+    aimSens: 0.0016,      // 마우스 에임: 마우스 1px당 조준 방향이 도는 각 (rad)
+    aimMaxEl: 86,         // 조준 방향 최대 위아래 각 (°). 바로 위·아래는 방향이 정해지지 않아서 막는다
+    directSens: 0.0035,   // 직접 조종: 마우스 1px당 조종간이 움직이는 양 (-1~1)
+    directCenter: 1.5,    // 직접 조종: 마우스를 멈추면 조종간이 가운데로 돌아오는 빠르기
+    invertY: false,       // true면 마우스를 위로 밀 때 기수가 내려간다 (비행 시뮬레이션 방식)
+    brakeDelay: 0.15,     // 스로틀 0에서 S를 이 시간(초)보다 오래 누르면 에어브레이크
+    // 마우스 에임 자동 조종: 조준 방향과 기수의 차이 → 조종간
+    ap: { pitchGain: 3.2, pitchDamp: 0.45, rollGain: 2.6, rollDamp: 0.3, yawGain: 2.0,
+      turnK: 1.4,      // 가까울 때: 옆 오차 1rad당 원하는 선회 속도 (rad/s)
+      climbK: 1.4,     // 가까울 때: 위아래 오차 1rad당 원하는 상승 각속도 (rad/s)
+      maxBank: 80,     // 가까울 때 최대 경사각 (°)
+      farOut: 30, farIn: 16,       // 조준이 30°보다 벌어지면 크게 돌기, 16° 안으로 들어오면 가까울 때 방식
+      switchRate: 8,               // 두 방식이 바뀔 때 넘어가는 빠르기
+      pushZone: 22 }               // 이 각 안쪽 아래 목표는 뒤집지 않고 밀어서 내린다
+  },
+
+  // Space 특수 회피 기동: 느리면 코브라, 빠르면 배럴롤
+  maneuver: {
+    cooldown: 3.0,        // 다시 쓰기까지 (초)
+    cobraMaxSpeed: 150,   // 이 속도(m/s, 약 290노트) 이하면 코브라. 더 빠르면 기체가 버티지 못해 배럴롤로 한다
+    cobraUp: 2.4,         // 코브라: 기수를 드는 빠르기 (rad/s)
+    cobraPeak: 85,        // 코브라: 받음각이 이 각(°)에 닿으면 기수를 내린다
+    cobraDown: 1.9,       // 코브라: 기수를 내리는 빠르기 (rad/s)
+    cobraEnd: 14,         // 코브라: 받음각이 이 각 아래로 내려오면 끝
+    rollTime: 1.6,        // 배럴롤 시간 (초)
+    rollPull: 0.42        // 배럴롤 중 당기는 정도 (조종간)
+  },
+
+  camera: {
+    dist: 24, height: 4.6, // 3인칭: 기체 뒤 거리, 위 높이 (m)
+    lookAhead: 80,        // 3인칭: 조준 방향으로 이만큼 앞을 본다 (기체가 화면 조금 아래에 온다)
+    lag: 10,              // 카메라가 기체를 따라가는 빠르기 (클수록 딱 붙는다)
+    turnLag: 7,           // 카메라 방향이 따라 도는 빠르기
+    cockpit: [0, 1.0, -5.2],  // 콕핏 시점: 조종사 눈 위치 (몸체 좌표, 캐노피 안)
+    fovAB: 9,             // 애프터버너를 켜면 시야각이 이만큼(°) 넓어진다 (속도감)
+    fovSpeed: 4,          // 빠를수록 시야각이 조금 넓어진다 (마하 1에서 이만큼)
+    shakeAB: 0.0026, shakeG: 0.0045, shakeStall: 0.007   // 화면 흔들림 세기 (rad)
+  },
+
+  crash: { respawn: 3.5 } // 추락 뒤 다시 시작까지 (초)
 };
 
 const Core = {
@@ -108,6 +153,8 @@ const Core = {
   lerp: function (a, b, t) { return a + (b - a) * t; },
   // 프레임 수와 상관없이 같은 속도로 목표값에 다가간다 (rate가 클수록 빠름)
   damp: function (a, b, rate, dt) { return a + (b - a) * (1 - Math.exp(-rate * dt)); },
+  // 0~1 사이를 부드럽게 (e0 이하 0, e1 이상 1)
+  smooth: function (e0, e1, v) { const t = Core.clamp((v - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); },
   rnd: Math.random,
   DEG: Math.PI / 180,
 

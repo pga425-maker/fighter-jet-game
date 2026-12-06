@@ -21,6 +21,29 @@ html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--text);fo
 #hud{position:fixed;inset:0;pointer-events:none}
 .off{display:none !important}
 
+/* ---------- 조준원·기수 표시 (화면 위치는 Cam이 transform으로 옮긴다) ---------- */
+.mark{position:absolute;left:0;top:0;will-change:transform}
+#aim{width:30px;height:30px;margin:-15px 0 0 -15px;border:2px solid rgba(157,255,176,.85);border-radius:50%;
+  box-shadow:0 0 0 1px rgba(0,0,0,.25)}
+#aim::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:var(--hud)}
+#nose{width:34px;height:34px;margin:-17px 0 0 -17px}
+#nose::before,#nose::after{content:"";position:absolute}
+#nose::before{left:0;right:0;top:16px;height:2px;background:linear-gradient(90deg,var(--hud) 0 36%,transparent 36% 64%,var(--hud) 64% 100%)}
+#nose::after{left:16px;top:4px;width:2px;height:9px;background:var(--hud)}
+
+/* ---------- 처음·일시정지 화면 ---------- */
+#menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;cursor:pointer;
+  background:linear-gradient(90deg,rgba(5,11,18,.86) 0%,rgba(5,11,18,.62) 55%,rgba(5,11,18,.25) 100%)}
+.menu-box{width:min(560px,92vw);padding:30px 34px;border-left:3px solid var(--hud);background:rgba(5,11,18,.55)}
+.menu-box h1{font-size:30px;letter-spacing:-.01em;margin-bottom:4px}
+#menu-state{font-family:var(--font-num);font-size:14px;letter-spacing:.2em;color:var(--hud);min-height:18px}
+#menu-hint{font-size:17px;margin:18px 0 16px;color:var(--text)}
+#mode-btn{display:block;width:100%;text-align:left;font:inherit;font-size:14px;color:var(--text);cursor:pointer;
+  padding:10px 12px;margin-bottom:18px;border:1px solid rgba(157,255,176,.45);background:rgba(157,255,176,.06)}
+#mode-btn:hover{background:rgba(157,255,176,.14)}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:5px 16px;font-size:14px;color:rgba(233,241,246,.82)}
+.keys b{font-family:var(--font-num);font-weight:600;color:var(--hud);white-space:nowrap}
+
 /* ---------- 오류 화면 ---------- */
 .overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(5,11,18,.82)}
 .panel{max-width:520px;padding:28px 32px;border-left:3px solid var(--warn);background:rgba(5,11,18,.9)}
@@ -30,7 +53,29 @@ html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--text);fo
 </head>
 <body>
 <canvas id="game" tabindex="0"></canvas>
-<div id="hud"></div>
+<div id="hud">
+  <div id="nose" class="mark off"></div>
+  <div id="aim" class="mark off"></div>
+</div>
+
+<div id="menu">
+  <div class="menu-box">
+    <div id="menu-state"></div>
+    <h1>전투기 비행 전투</h1>
+    <p id="menu-hint">클릭하면 시작합니다</p>
+    <button id="mode-btn" type="button"></button>
+    <div class="keys">
+      <b>마우스</b><span>가고 싶은 방향 (원 = 조준, 십자 = 기수)</span>
+      <b>W / S</b><span>가속 / 감속. 최저 속도에서 S를 계속 누르면 에어브레이크</span>
+      <b>A / D</b><span>좌우 기울기 (롤)</span>
+      <b>Q / E</b><span>좌우 요 (러더)</span>
+      <b>Shift</b><span>애프터버너 (누르는 동안)</span>
+      <b>Space</b><span>회피 기동: 느리면 코브라, 빠르면 배럴롤</span>
+      <b>C</b><span>시점 바꾸기 (3인칭 / 콕핏)</span>
+      <b>Esc</b><span>일시정지</span>
+    </div>
+  </div>
+</div>
 
 <div id="fatal" class="overlay off">
   <div class="panel">
@@ -139,12 +184,57 @@ const CONFIG = {
     pitchResp: 6, rollResp: 7, yawResp: 3,   // 조종 반응 빠르기
     sideslipDamp: 2.5,    // 옆미끄러짐을 자동으로 바로잡는 세기
     sideForce: 1.6,       // 옆미끄러짐에 맞서는 옆힘 계수
+    cdPost: 1.3,          // 실속각을 넘은 큰 받음각에서 기체가 판처럼 공기를 막는 항력 (코브라 기동 때 속도가 확 준다)
     crashY: 2.0,          // 이 높이 아래로 내려가면 바다에 충돌
     // 애프터버너 게이지 (A 방식): 쓰면 줄고 끄면 다시 찬다. 계속 쓰면 과열로 잠깐 못 쓴다
     ab: { duration: 12, regen: 18, regenDelay: 1.0, heatRate: 1 / 9, coolRate: 1 / 5, unlock: 0.4 },
     // 날개 끝 베이퍼: 이 G부터 생기기 시작해서 +3G에서 가장 진하다
     vaporG: 4.5
-  }
+  },
+
+  // 조작 (PC: 키보드 + 마우스)
+  input: {
+    mode: 'aim',          // 'aim' 마우스 에임: 커서 쪽으로 기체가 알아서 돈다 / 'direct' 마우스 직접 조종: 마우스가 조종간
+    aimSens: 0.0016,      // 마우스 에임: 마우스 1px당 조준 방향이 도는 각 (rad)
+    aimMaxEl: 86,         // 조준 방향 최대 위아래 각 (°). 바로 위·아래는 방향이 정해지지 않아서 막는다
+    directSens: 0.0035,   // 직접 조종: 마우스 1px당 조종간이 움직이는 양 (-1~1)
+    directCenter: 1.5,    // 직접 조종: 마우스를 멈추면 조종간이 가운데로 돌아오는 빠르기
+    invertY: false,       // true면 마우스를 위로 밀 때 기수가 내려간다 (비행 시뮬레이션 방식)
+    brakeDelay: 0.15,     // 스로틀 0에서 S를 이 시간(초)보다 오래 누르면 에어브레이크
+    // 마우스 에임 자동 조종: 조준 방향과 기수의 차이 → 조종간
+    ap: { pitchGain: 3.2, pitchDamp: 0.45, rollGain: 2.6, rollDamp: 0.3, yawGain: 2.0,
+      turnK: 1.4,      // 가까울 때: 옆 오차 1rad당 원하는 선회 속도 (rad/s)
+      climbK: 1.4,     // 가까울 때: 위아래 오차 1rad당 원하는 상승 각속도 (rad/s)
+      maxBank: 80,     // 가까울 때 최대 경사각 (°)
+      farOut: 30, farIn: 16,       // 조준이 30°보다 벌어지면 크게 돌기, 16° 안으로 들어오면 가까울 때 방식
+      switchRate: 8,               // 두 방식이 바뀔 때 넘어가는 빠르기
+      pushZone: 22 }               // 이 각 안쪽 아래 목표는 뒤집지 않고 밀어서 내린다
+  },
+
+  // Space 특수 회피 기동: 느리면 코브라, 빠르면 배럴롤
+  maneuver: {
+    cooldown: 3.0,        // 다시 쓰기까지 (초)
+    cobraMaxSpeed: 150,   // 이 속도(m/s, 약 290노트) 이하면 코브라. 더 빠르면 기체가 버티지 못해 배럴롤로 한다
+    cobraUp: 2.4,         // 코브라: 기수를 드는 빠르기 (rad/s)
+    cobraPeak: 85,        // 코브라: 받음각이 이 각(°)에 닿으면 기수를 내린다
+    cobraDown: 1.9,       // 코브라: 기수를 내리는 빠르기 (rad/s)
+    cobraEnd: 14,         // 코브라: 받음각이 이 각 아래로 내려오면 끝
+    rollTime: 1.6,        // 배럴롤 시간 (초)
+    rollPull: 0.42        // 배럴롤 중 당기는 정도 (조종간)
+  },
+
+  camera: {
+    dist: 24, height: 4.6, // 3인칭: 기체 뒤 거리, 위 높이 (m)
+    lookAhead: 80,        // 3인칭: 조준 방향으로 이만큼 앞을 본다 (기체가 화면 조금 아래에 온다)
+    lag: 10,              // 카메라가 기체를 따라가는 빠르기 (클수록 딱 붙는다)
+    turnLag: 7,           // 카메라 방향이 따라 도는 빠르기
+    cockpit: [0, 1.0, -5.2],  // 콕핏 시점: 조종사 눈 위치 (몸체 좌표, 캐노피 안)
+    fovAB: 9,             // 애프터버너를 켜면 시야각이 이만큼(°) 넓어진다 (속도감)
+    fovSpeed: 4,          // 빠를수록 시야각이 조금 넓어진다 (마하 1에서 이만큼)
+    shakeAB: 0.0026, shakeG: 0.0045, shakeStall: 0.007   // 화면 흔들림 세기 (rad)
+  },
+
+  crash: { respawn: 3.5 } // 추락 뒤 다시 시작까지 (초)
 };
 
 const Core = {
@@ -153,6 +243,8 @@ const Core = {
   lerp: function (a, b, t) { return a + (b - a) * t; },
   // 프레임 수와 상관없이 같은 속도로 목표값에 다가간다 (rate가 클수록 빠름)
   damp: function (a, b, rate, dt) { return a + (b - a) * (1 - Math.exp(-rate * dt)); },
+  // 0~1 사이를 부드럽게 (e0 이하 0, e1 이상 1)
+  smooth: function (e0, e1, v) { const t = Core.clamp((v - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); },
   rnd: Math.random,
   DEG: Math.PI / 180,
 
@@ -460,11 +552,13 @@ const World = {
   }
 };
 /* ==========================================================================
- * 효과(Fx): 날개 끝 베이퍼 같은 꼬리 리본
- * (폭발·연기 트레일·예광탄은 Phase 2에서 여기에 더한다)
+ * 효과(Fx): 날개 끝 베이퍼 같은 꼬리 리본, 파티클 풀(불꽃·연기·물보라), 폭발
+ * (미사일 연기 트레일·예광탄은 Phase 2에서 여기에 더한다)
  * ========================================================================== */
 const Fx = {
   trails: [],
+  pools: {},             // fire(더하기 합성, 빛나는 불꽃) / smoke(보통 합성, 연기·물보라)
+  lastT: 0,
 
   /* ---------- 꼬리 리본 ----------
    * 매 프레임 한 점씩 남기고, 점은 life초 동안 옅어지며 퍼진다.
@@ -540,8 +634,146 @@ const Fx = {
     }
   },
 
+  /* ---------- 파티클 풀 ----------
+   * 미리 max개 자리를 만들어 두고 돌려 쓴다 (매번 새로 만들지 않아 느려지지 않는다)
+   * 점마다 위치·속도·수명·크기(처음→끝)·색(처음→중간→끝, rgba)을 가진다. 크기 단위는 m */
+  Pool: class {
+    constructor(o) {
+      this.max = o.max;
+      this.p = [];
+      this.free = [];
+      for (let i = 0; i < this.max; i++) { this.p.push({ alive: false }); this.free.push(this.max - 1 - i); }
+      this.posArr = new Float32Array(this.max * 3);
+      this.sizeArr = new Float32Array(this.max);
+      this.colArr = new Float32Array(this.max * 4);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(this.posArr, 3));
+      geo.setAttribute('aSize', new THREE.BufferAttribute(this.sizeArr, 1));
+      geo.setAttribute('aCol', new THREE.BufferAttribute(this.colArr, 4));
+      this.geo = geo;
+      this.mat = new THREE.ShaderMaterial({
+        uniforms: { uScale: { value: 600 }, uSoft: { value: o.soft || 0.15 } },
+        vertexShader:
+          'attribute float aSize;\nattribute vec4 aCol;\nuniform float uScale;\nvarying vec4 vCol;\n' +
+          'void main(){ vCol = aCol; vec4 mv = modelViewMatrix * vec4(position, 1.0);\n' +
+          '  gl_PointSize = aCol.a > 0.002 ? clamp(aSize * uScale / max(0.5, -mv.z), 1.0, 900.0) : 0.0;\n' +
+          '  gl_Position = projectionMatrix * mv; }\n',
+        fragmentShader:
+          'uniform float uSoft;\nvarying vec4 vCol;\n' +
+          'void main(){ vec2 d = gl_PointCoord * 2.0 - 1.0; float r = dot(d, d);\n' +
+          '  if (r > 1.0) discard;\n' +
+          '  float a = vCol.a * smoothstep(1.0, uSoft, r);\n' +
+          '  gl_FragColor = vec4(vCol.rgb, a);' + World.GLSL_OUT + '}\n',
+        transparent: true, depthWrite: false,
+        blending: o.additive ? THREE.AdditiveBlending : THREE.NormalBlending
+      });
+      this.mesh = new THREE.Points(geo, this.mat);
+      this.mesh.frustumCulled = false;
+      this.mesh.renderOrder = o.additive ? 12 : 11;
+      World.scene.add(this.mesh);
+    }
+
+    // o: { x,y,z, vx,vy,vz, life, s0, s1, c0, c1, c2 ([r,g,b,a] 선형색), drag(1/s), grav(m/s², 아래로 +), rise(뜨는 힘) }
+    spawn(o) {
+      if (!this.free.length) return;
+      const i = this.free.pop(), q = this.p[i];
+      q.alive = true; q.age = 0;
+      q.x = o.x; q.y = o.y; q.z = o.z; q.vx = o.vx || 0; q.vy = o.vy || 0; q.vz = o.vz || 0;
+      q.life = o.life; q.s0 = o.s0; q.s1 = o.s1; q.c0 = o.c0; q.c1 = o.c1 || o.c0; q.c2 = o.c2 || q.c1;
+      q.drag = o.drag || 0; q.grav = o.grav || 0; q.rise = o.rise || 0;
+    }
+
+    update(dt) {
+      const P = this.posArr, S = this.sizeArr, C = this.colArr;
+      for (let i = 0; i < this.max; i++) {
+        const q = this.p[i];
+        if (!q.alive) { C[i * 4 + 3] = 0; continue; }
+        q.age += dt;
+        if (q.age >= q.life || q.y < -2) { q.alive = false; this.free.push(i); C[i * 4 + 3] = 0; continue; }
+        const k = Math.exp(-q.drag * dt);
+        q.vx *= k; q.vy = q.vy * k + (q.rise - q.grav) * dt; q.vz *= k;
+        q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt;
+        const t = q.age / q.life;
+        P[i * 3] = q.x; P[i * 3 + 1] = q.y; P[i * 3 + 2] = q.z;
+        S[i] = q.s0 + (q.s1 - q.s0) * Math.sqrt(t);
+        // 색: 처음 → 가운데(t=0.35) → 끝
+        const a = t < 0.35 ? q.c0 : q.c1, b = t < 0.35 ? q.c1 : q.c2, u = t < 0.35 ? t / 0.35 : (t - 0.35) / 0.65;
+        for (let c = 0; c < 4; c++) C[i * 4 + c] = a[c] + (b[c] - a[c]) * u;
+      }
+      this.geo.attributes.position.needsUpdate = true;
+      this.geo.attributes.aSize.needsUpdate = true;
+      this.geo.attributes.aCol.needsUpdate = true;
+    }
+
+    count() { return this.max - this.free.length; }
+  },
+
+  init: function () {
+    Fx.pools.fire = new Fx.Pool({ max: 400, additive: true, soft: 0.05 });
+    Fx.pools.smoke = new Fx.Pool({ max: 500, additive: false, soft: 0.25 });
+  },
+
+  // 방향이 고른 무작위 단위 벡터
+  _dir: function () {
+    const u = Core.rnd() * 2 - 1, a = Core.rnd() * Math.PI * 2, r = Math.sqrt(1 - u * u);
+    return [r * Math.cos(a), u, r * Math.sin(a)];
+  },
+
+  /* ---------- 폭발 ----------
+   * p: 위치, v: 폭발한 물체의 속도(파편이 그 방향으로 쏠린다), size: 크기 배율 (전투기 1)
+   * 바다 가까이(water)면 물기둥·물보라가 함께 솟는다 */
+  explode: function (p, v, size) {
+    size = size || 1;
+    const F = Fx.pools.fire, S = Fx.pools.smoke, R = Core.rnd;
+    const vx = v ? v.x * 0.25 : 0, vy = v ? v.y * 0.25 : 0, vz = v ? v.z * 0.25 : 0;
+    const water = p.y < 25;
+    // 번쩍이는 불덩이
+    for (let i = 0; i < 46; i++) {
+      const d = Fx._dir(), sp = (8 + R() * 34) * size;
+      F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx + d[0] * sp, vy: vy + (water ? Math.abs(d[1]) * 0.8 : d[1]) * sp, vz: vz + d[2] * sp,
+        life: 0.45 + R() * 0.75, s0: (3 + R() * 3) * size, s1: (9 + R() * 8) * size, drag: 2.2, rise: 3,
+        c0: [5.0, 4.2, 2.6, 1.0], c1: [3.2, 1.2, 0.25, 0.85], c2: [0.6, 0.12, 0.02, 0] });
+    }
+    // 불티 (작고 빠르게 날아가며 떨어진다)
+    for (let i = 0; i < 30; i++) {
+      const d = Fx._dir(), sp = (30 + R() * 55) * size;
+      F.spawn({ x: p.x, y: p.y, z: p.z, vx: vx + d[0] * sp, vy: vy + (d[1] * 0.5 + 0.6) * sp, vz: vz + d[2] * sp,
+        life: 0.8 + R() * 1.0, s0: 0.9 * size, s1: 0.4 * size, drag: 0.9, grav: 9.8,
+        c0: [4.0, 2.6, 1.0, 1.0], c1: [2.4, 0.9, 0.2, 0.9], c2: [0.8, 0.2, 0.05, 0] });
+    }
+    // 검은 연기
+    for (let i = 0; i < 34; i++) {
+      const d = Fx._dir(), sp = (4 + R() * 14) * size;
+      S.spawn({ x: p.x + d[0] * 3 * size, y: p.y + Math.abs(d[1]) * 3 * size, z: p.z + d[2] * 3 * size, vx: vx * 0.5 + d[0] * sp, vy: Math.abs(d[1]) * sp + 3, vz: vz * 0.5 + d[2] * sp,
+        life: 3.5 + R() * 3.0, s0: (5 + R() * 4) * size, s1: (20 + R() * 16) * size, drag: 0.8, rise: 2.2,
+        c0: [0.08, 0.07, 0.06, 0.0], c1: [0.06, 0.055, 0.05, 0.75], c2: [0.10, 0.10, 0.10, 0] });
+    }
+    if (!water) return;
+    // 물기둥 (위로 솟았다가 떨어진다)
+    for (let i = 0; i < 60; i++) {
+      const a = R() * Math.PI * 2, r = R() * 4 * size, sp = (14 + R() * 30) * size;
+      S.spawn({ x: p.x + Math.cos(a) * r, y: 1, z: p.z + Math.sin(a) * r, vx: Math.cos(a) * sp * 0.25 + vx * 0.3, vy: sp, vz: Math.sin(a) * sp * 0.25 + vz * 0.3,
+        life: 1.6 + R() * 1.4, s0: (2 + R() * 2) * size, s1: (7 + R() * 7) * size, drag: 0.6, grav: 9.8,
+        c0: [0.95, 0.97, 1.0, 0.9], c1: [0.85, 0.9, 0.95, 0.7], c2: [0.8, 0.85, 0.9, 0] });
+    }
+    // 물안개 고리
+    for (let i = 0; i < 26; i++) {
+      const a = (i / 26) * Math.PI * 2, sp = (9 + R() * 6) * size;
+      S.spawn({ x: p.x, y: 1.5, z: p.z, vx: Math.cos(a) * sp, vy: 1 + R() * 2, vz: Math.sin(a) * sp,
+        life: 2.5 + R() * 1.5, s0: 4 * size, s1: (16 + R() * 8) * size, drag: 1.1,
+        c0: [0.9, 0.93, 0.96, 0.55], c1: [0.85, 0.89, 0.93, 0.35], c2: [0.8, 0.85, 0.9, 0] });
+    }
+  },
+
+  // t: 게임 시간 (멈추면 효과도 멈춘다), cam: 카메라 위치
   update: function (t, cam) {
+    const dt = Math.max(0, Math.min(0.1, t - Fx.lastT));
+    Fx.lastT = t;
     for (let i = 0; i < Fx.trails.length; i++) Fx.trails[i].update(t, cam);
+    // 점 크기 환산: 화면 높이(px) ÷ (2·tan(시야각/2)) → 1m가 1m 거리에서 몇 px인지
+    const c = World.camera, h = World.renderer.domElement.height;
+    const scale = h / (2 * Math.tan(c.fov * Core.DEG / 2));
+    for (const k in Fx.pools) { Fx.pools[k].mat.uniforms.uScale.value = scale; Fx.pools[k].update(dt); }
   }
 };
 /* ==========================================================================
@@ -1093,19 +1325,18 @@ const Bomber = {
     }
     return Bomber.NOSE_Z + T[T.length - 1][1];
   },
-  smooth: function (e0, e1, v) { const t = Core.clamp((v - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); },
 
   // 두께 비율: 가운데 몸통은 두껍고 바깥 날개는 얇다
-  thick: function (x) { return Core.lerp(0.12, 0.065, Bomber.smooth(1.5, 9.5, Math.abs(x))); },
+  thick: function (x) { return Core.lerp(0.12, 0.065, Core.smooth(1.5, 9.5, Math.abs(x))); },
   // 엔진 덮개가 솟은 정도 (x 방향): 2.4~8.0m 사이, 두 엔진 사이가 살짝 오목
   engX: function (x) {
     const ax = Math.abs(x);
-    return Bomber.smooth(2.2, 2.9, ax) * (1 - Bomber.smooth(7.4, 8.2, ax)) * (1 - 0.22 * Math.exp(-Math.pow((ax - 5.2) / 0.45, 2)));
+    return Core.smooth(2.2, 2.9, ax) * (1 - Core.smooth(7.4, 8.2, ax)) * (1 - 0.22 * Math.exp(-Math.pow((ax - 5.2) / 0.45, 2)));
   },
   // 엔진 덮개 (시위 방향): 흡입구에서 확 솟고 배기구로 갈수록 낮아진다
-  engS: function (s) { return Bomber.smooth(0.235, 0.27, s) * (1 - Bomber.smooth(0.55, 0.8, s)); },
+  engS: function (s) { return Core.smooth(0.235, 0.27, s) * (1 - Core.smooth(0.55, 0.8, s)); },
   // 조종석 혹
-  cockpit: function (x, s) { return 0.62 * Math.exp(-Math.pow(x / 1.75, 2)) * Bomber.smooth(0.05, 0.2, s) * (1 - Bomber.smooth(0.3, 0.55, s)); },
+  cockpit: function (x, s) { return 0.62 * Math.exp(-Math.pow(x / 1.75, 2)) * Core.smooth(0.05, 0.2, s) * (1 - Core.smooth(0.3, 0.55, s)); },
 
   // 날개 위·아래 면의 점 (x: 옆 위치, s: 앞전 0 ~ 뒷전 1)
   surf: function (x, s, top) {
@@ -1361,7 +1592,8 @@ const Flight = {
   },
 
   // 조종 입력: pitch·roll·yaw -1~1, throttle 0~1, ab 애프터버너, brake 에어브레이크 0~1
-  input: function () { return { pitch: 0, roll: 0, yaw: 0, throttle: 0.8, ab: false, brake: 0 }; },
+  // pitchRate: 숫자를 넣으면 조종 컴퓨터 대신 그 속도(rad/s)로 기수를 돌린다 (코브라 같은 특수 기동). 보통은 null
+  input: function () { return { pitch: 0, roll: 0, yaw: 0, throttle: 0.8, ab: false, brake: 0, pitchRate: null }; },
 
   // 위치·방향·속도를 정한다 (heading: 방위각 rad, 0 = -Z 쪽)
   place: function (fs, x, y, z, heading, speed) {
@@ -1410,7 +1642,8 @@ const Flight = {
     const aLim = P.alphaLimit * Core.DEG;
     const aCmd = Core.clamp(nCmd * m * F.G / (qS * P.clAlpha + 1e-6), -aLim * 0.6, aLim);
     const pathRate = fs.acc.dot(up) / V;                                         // 진로가 위쪽(몸체 기준)으로 꺾이는 빠르기
-    const pitchCmd = Core.clamp(pathRate + P.alphaGain * (aCmd - alpha), -P.pitchRateMax * eff, P.pitchRateMax * eff);
+    let pitchCmd = Core.clamp(pathRate + P.alphaGain * (aCmd - alpha), -P.pitchRateMax * eff, P.pitchRateMax * eff);
+    if (typeof inp.pitchRate === 'number') pitchCmd = inp.pitchRate;            // 특수 기동(코브라): 조종 컴퓨터 제한을 끄고 기수 회전 속도를 바로 정한다
     const rollCmd = inp.roll * P.rollRateMax * eff;
     const yawCmd = inp.yaw * P.yawRateMax * eff + P.sideslipDamp * beta;         // 옆미끄러짐은 저절로 바로잡는다
     fs.rate.x += (pitchCmd - fs.rate.x) * (1 - Math.exp(-P.pitchResp * dt));
@@ -1451,7 +1684,9 @@ const Flight = {
     const CL = F.liftCoef(alpha);
     const mach = V / F.soundSpeed(h);
     const wave = P.waveDrag * Core.clamp((mach - 0.8) / 0.25, 0, 1) * (1 - 0.3 * Core.clamp((mach - 1.2) / 0.4, 0, 1));
-    const CD = P.cd0 + P.kInduced * CL * CL + P.cdBrake * fs.brake + P.cdStore * fs.stores + wave;
+    const sa = Math.sin(alpha), ss = Math.sin(P.alphaStall * Core.DEG);
+    const post = P.cdPost * Math.max(0, sa * sa - ss * ss);                     // 실속각을 넘으면 판처럼 공기를 막는다
+    const CD = P.cd0 + P.kInduced * CL * CL + P.cdBrake * fs.brake + P.cdStore * fs.stores + wave + post;
     const f = F._f.set(0, 0, 0);
     const liftDir = F._t.crossVectors(right, vd).normalize();                   // 진로와 날개에 수직
     f.addScaledVector(liftDir, qS * CL);
@@ -1497,7 +1732,323 @@ const Flight = {
   }
 };
 /* ==========================================================================
- * 메인: 부팅, 메인 루프(물리는 고정 간격, 그리기는 60fps 상한)
+ * 입력: 키보드·마우스 → 조종 입력(p.inp)
+ * - 클릭하면 마우스가 화면에 잠기고(Pointer Lock) Esc로 풀리면서 일시정지된다
+ * - 마우스 에임(기본): 마우스는 '가고 싶은 방향'을 움직이고, 자동 조종이 기수를 그쪽으로 돌린다
+ * - 마우스 직접 조종: 마우스가 조종간 (위아래 = 피치, 좌우 = 롤)
+ * - W/S 스로틀 (0에서 S를 더 누르면 에어브레이크), A/D 롤, Q/E 요, Shift 애프터버너
+ * - Space 특수 회피 기동: 느리면 코브라, 빠르면 배럴롤 / C 시점 바꾸기
+ * - Ctrl은 쓰지 않는다 (Ctrl+W가 탭을 닫는다)
+ * ========================================================================== */
+const Input = {
+  keys: {},              // 지금 눌려 있는 키 (e.code)
+  pressed: {},           // 새로 눌렸지만 아직 처리하지 않은 키
+  locked: false,         // 마우스가 화면에 잠겼나
+  started: false,        // 한 번이라도 시작했나 (처음 화면 → 일시정지 화면 구분)
+  active: true,          // false면 입력을 넣지 않는다 (테스트가 p.inp를 직접 넣을 때)
+  mode: CONFIG.input.mode,
+  aimAz: 0, aimEl: 0,    // 조준 방향 (월드 기준 방위각·고각, rad)
+  aimDir: new THREE.Vector3(0, 0, -1),
+  stick: { x: 0, y: 0 }, // 직접 조종 조종간 (-1~1)
+  minHold: 0,            // 스로틀 0에서 S를 누르고 있는 시간
+  far: 0,                // 자동 조종: 0 가까울 때 방식 ~ 1 크게 돌기 (바뀔 때 부드럽게 넘어간다)
+  farOn: false,
+  man: null,             // 진행 중인 특수 기동 { kind: 'roll'|'cobra', t, dir, phase }
+  manCool: 0,
+  _qi: new THREE.Quaternion(), _l: new THREE.Vector3(), _u: new THREE.Vector3(), _r: new THREE.Vector3(),
+
+  // 게임이 쓰는 키 (브라우저 기본 동작을 막는다)
+  USED: ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyC', 'Space', 'ShiftLeft', 'ShiftRight', 'Tab'],
+
+  init: function () {
+    const cv = World.renderer.domElement;
+    document.addEventListener('keydown', function (e) {
+      if (!Input.locked) return;
+      if (Input.USED.indexOf(e.code) >= 0) e.preventDefault();
+      if (!e.repeat) Input.pressed[e.code] = true;
+      Input.keys[e.code] = true;
+      if (e.code === 'KeyC' && !e.repeat) Cam.next();
+    });
+    document.addEventListener('keyup', function (e) { Input.keys[e.code] = false; });
+    window.addEventListener('blur', function () { Input.keys = {}; });
+    document.addEventListener('contextmenu', function (e) { e.preventDefault(); });   // 우클릭 메뉴 막기 (우클릭은 미사일)
+    document.addEventListener('mousemove', function (e) { if (Input.locked) Input.mouse(e.movementX || 0, e.movementY || 0); });
+    cv.addEventListener('mousedown', function () { if (!Input.locked) Input.lock(); });
+    Core.$('menu').addEventListener('click', function () { Input.lock(); });
+    Core.$('mode-btn').addEventListener('click', function (e) {
+      e.stopPropagation();
+      Input.setMode(Input.mode === 'aim' ? 'direct' : 'aim');
+    });
+    document.addEventListener('pointerlockchange', function () {
+      Input.locked = document.pointerLockElement === cv;
+      Input.keys = {}; Input.pressed = {};
+      if (Input.locked) Input.started = true;
+      Main.setPaused(!Input.locked && Input.started);
+      Input.showMenu(!Input.locked);
+    });
+    document.addEventListener('pointerlockerror', function () {
+      Core.$('menu-hint').textContent = '마우스를 잠그지 못했습니다. 잠시 뒤 다시 클릭해 주세요';
+    });
+    Input.setMode(Input.mode);
+    Input.showMenu(true);
+  },
+
+  lock: function () {
+    const cv = World.renderer.domElement;
+    if (cv.requestPointerLock) cv.requestPointerLock();
+  },
+
+  showMenu: function (on) {
+    Core.$('menu').classList.toggle('off', !on);
+    Core.$('menu-state').textContent = Input.started ? '일시정지' : '';
+    Core.$('menu-hint').textContent = Input.started ? '클릭하면 계속합니다' : '클릭하면 시작합니다';
+  },
+
+  setMode: function (m) {
+    Input.mode = m;
+    Input.stick.x = 0; Input.stick.y = 0;
+    if (Main.player) Input.resetAim(Main.player.fs);
+    Core.$('mode-btn').textContent = '조종 방식: ' + (m === 'aim' ? '마우스 에임 (커서 쪽으로 기체가 돈다)' : '마우스 직접 조종 (마우스가 조종간)');
+  },
+
+  // 마우스 움직임: 에임이면 조준 방향을 돌리고, 직접 조종이면 조종간을 민다
+  mouse: function (dx, dy) {
+    const C = CONFIG.input, inv = C.invertY ? -1 : 1;
+    if (Input.mode === 'aim') {
+      Input.aimAz += dx * C.aimSens;
+      Input.aimEl = Core.clamp(Input.aimEl - dy * C.aimSens * inv, -C.aimMaxEl * Core.DEG, C.aimMaxEl * Core.DEG);
+      Input.updateAimDir();
+    } else {
+      Input.stick.x = Core.clamp(Input.stick.x + dx * C.directSens, -1, 1);
+      Input.stick.y = Core.clamp(Input.stick.y - dy * C.directSens * inv, -1, 1);
+    }
+  },
+
+  updateAimDir: function () {
+    const ce = Math.cos(Input.aimEl);
+    Input.aimDir.set(Math.sin(Input.aimAz) * ce, Math.sin(Input.aimEl), -Math.cos(Input.aimAz) * ce);
+  },
+
+  // 조준 방향을 지금 기수 방향으로 맞춘다 (시작·다시 시작·조종 방식 변경 때)
+  resetAim: function (fs) {
+    const f = Input._l.set(0, 0, -1).applyQuaternion(fs.q);
+    Input.aimEl = Core.clamp(Math.asin(Core.clamp(f.y, -1, 1)), -CONFIG.input.aimMaxEl * Core.DEG, CONFIG.input.aimMaxEl * Core.DEG);
+    Input.aimAz = Math.atan2(f.x, -f.z);
+    Input.updateAimDir();
+    Input.man = null; Input.manCool = 0;
+    Input.far = 0; Input.farOn = false;
+  },
+
+  /* ---------- 마우스 에임 자동 조종 ----------
+   * 조준 방향을 몸체 기준으로 바꿔서 두 가지 방식을 섞는다
+   *  - 크게 벌어졌을 때: 목표가 머리 위로 오게 기울이고(롤) 세게 당긴다 (전투기가 급선회하는 방법)
+   *    조금 아래에 있는 목표는 뒤집지 않고 기울여서 민다
+   *  - 가까울 때: 옆으로 벗어난 만큼만 기울이고 당겨서 부드럽게 맞춘다 (수평선 기준)
+   *    마지막 조금은 요(러더)로 맞춘다 */
+  autopilot: function (fs, dt) {
+    const A = CONFIG.input.ap, D = Core.DEG, P = CONFIG.flight, G = Flight.G, aim = Input.aimDir;
+    const L = Input._l.copy(aim).applyQuaternion(Input._qi.copy(fs.q).invert());
+    const fx = -L.z, ux = L.y, rx = L.x;
+    const off = Math.acos(Core.clamp(fx, -1, 1));
+    const up = Input._u.set(0, 1, 0).applyQuaternion(fs.q), right = Input._r.set(1, 0, 0).applyQuaternion(fs.q);
+    const bank = Math.atan2(-right.y, up.y);                                    // 지금 기운 각 (오른쪽 날개 내림 +)
+    const fwd = Input._u.set(0, 0, -1).applyQuaternion(fs.q);
+    const V = Math.max(60, fs.speed);
+
+    // 가까울 때: 옆 오차 → 원하는 선회 속도 → 필요한 경사각 (tanφ = ωV/g)
+    const lat = Math.atan2(fwd.x * aim.z - fwd.z * aim.x, fwd.x * aim.x + fwd.z * aim.z);   // 수평면에서 조준이 기수 오른쪽이면 +
+    const phiD = Core.clamp(Math.atan(A.turnK * lat * V / G), -A.maxBank * D, A.maxBank * D);
+    let dBank = phiD - bank;
+    dBank = Math.atan2(Math.sin(dBank), Math.cos(dBank));
+    const rollNear = A.rollGain * dBank;
+    // 위아래 오차 → 원하는 상승 속도. 기운 만큼 더 당겨야 한다 (수평 유지 1/cosφ G + 위아래 보정)
+    const gam = Math.asin(Core.clamp(fwd.y, -1, 1)), ev = Math.asin(Core.clamp(aim.y, -1, 1)) - gam;
+    const cosB = Math.max(0.17, Math.cos(bank));
+    const nNear = (Math.cos(gam) + A.climbK * ev * V / G) / cosB;
+    const pitchNear = nNear >= 1 ? (nNear - 1) / (P.gMax - 1) : (nNear - 1) / (1 - P.gMin);
+
+    // 크게 벌어졌을 때: 목표를 머리 위(또는 발밑)로 오게 기울이고 세게 당긴다
+    // 목표가 거의 바로 뒤면 롤 방향이 정해지지 않으니, 수평으로 도는 쪽을 고른다
+    let rxs = rx;
+    if (Math.abs(rx) < 0.15 && Math.abs(ux) < 0.15) rxs = (lat >= 0 ? 1 : -1) * 0.15;
+    const above = ux >= 0 || off > A.pushZone * D;
+    const bankTo = above ? Math.atan2(rxs, ux) : Math.atan2(-rxs, -ux);
+    const rollFar = A.rollGain * bankTo;
+    const pitchFar = A.pitchGain * Math.atan2(ux, fx) * Core.clamp(Math.cos(bankTo), 0, 1);   // 아직 덜 기울었으면 덜 당긴다
+
+    // 방식 전환: farOut°보다 벌어지면 크게 돌기, farIn° 안으로 들어오면 가까울 때 방식 (사이에서는 그대로)
+    if (off > A.farOut * D) Input.farOn = true;
+    else if (off < A.farIn * D) Input.farOn = false;
+    Input.far = Core.damp(Input.far, Input.farOn ? 1 : 0, A.switchRate, dt);
+    const w = Input.far;
+    const roll = Core.lerp(rollNear, rollFar, w) - A.rollDamp * fs.rate.z;
+    const pitch = Core.lerp(pitchNear, pitchFar, w) - A.pitchDamp * w * fs.rate.x;
+    const yaw = A.yawGain * Math.atan2(rx, fx) * (1 - w);                       // 마지막 조금은 러더로
+    return { pitch: Core.clamp(pitch, -0.6, 1), roll: Core.clamp(roll, -1, 1), yaw: Core.clamp(yaw, -1, 1) };
+  },
+
+  // 고정 간격마다: 키·마우스 상태 → 조종 입력
+  step: function (dt, p) {
+    if (!Input.active) return;
+    const fs = p.fs, inp = p.inp, C = CONFIG.input, M = CONFIG.maneuver;
+    const key = function (c) { return Input.locked && !!Input.keys[c]; };
+
+    // 스로틀·에어브레이크·애프터버너
+    const up = key('KeyW'), dn = key('KeyS');
+    inp.throttle = Core.clamp(inp.throttle + ((up ? 1 : 0) - (dn ? 1 : 0)) * CONFIG.flight.throttleRate * dt, 0, 1);
+    Input.minHold = dn && inp.throttle <= 0 ? Input.minHold + dt : 0;
+    inp.brake = Input.minHold > C.brakeDelay ? 1 : 0;
+    inp.ab = key('ShiftLeft') || key('ShiftRight');
+
+    // 기본 조종: 마우스 에임 자동 조종 또는 직접 조종
+    let pitch, roll, yaw;
+    if (Input.mode === 'aim') {
+      const a = Input.autopilot(fs, dt); pitch = a.pitch; roll = a.roll; yaw = a.yaw;
+    } else {
+      Input.stick.x = Core.damp(Input.stick.x, 0, C.directCenter, dt);
+      Input.stick.y = Core.damp(Input.stick.y, 0, C.directCenter, dt);
+      pitch = Input.stick.y; roll = Input.stick.x; yaw = 0;
+    }
+    // 키보드 롤·요는 자동 조종보다 먼저
+    const mRoll = (key('KeyD') ? 1 : 0) - (key('KeyA') ? 1 : 0), mYaw = (key('KeyE') ? 1 : 0) - (key('KeyQ') ? 1 : 0);
+    if (mRoll) roll = mRoll;
+    yaw = Core.clamp(yaw + mYaw, -1, 1);
+
+    // Space 특수 회피 기동
+    Input.manCool = Math.max(0, Input.manCool - dt);
+    if (Input.pressed.Space) {
+      Input.pressed.Space = false;
+      if (!Input.man && Input.manCool <= 0) {
+        if (fs.speed <= M.cobraMaxSpeed) Input.man = { kind: 'cobra', t: 0, phase: 'up' };
+        else {
+          const side = Input._l.copy(Input.aimDir).applyQuaternion(Input._qi.copy(fs.q).invert()).x;
+          Input.man = { kind: 'roll', t: 0, dir: mRoll || (Input.mode === 'aim' && Math.abs(side) > 0.02 ? Math.sign(side) : 1) };
+        }
+      }
+    }
+    inp.pitchRate = null;
+    const m = Input.man;
+    if (m) {
+      m.t += dt;
+      if (m.kind === 'roll') {                                                  // 배럴롤: 끝까지 돌면서 살짝 당겨 나선을 그린다
+        roll = m.dir; pitch = M.rollPull; yaw = 0;
+        if (m.t >= M.rollTime) Input.endManeuver();
+      } else {                                                                  // 코브라: 기수를 확 세웠다가 다시 내린다
+        roll = 0; yaw = 0; pitch = 0;
+        if (m.phase === 'up') {
+          inp.pitchRate = M.cobraUp;
+          if (fs.aoa >= M.cobraPeak * Core.DEG || m.t > 1.6) m.phase = 'down';
+        } else {
+          inp.pitchRate = -M.cobraDown;
+          if (fs.aoa <= M.cobraEnd * Core.DEG || m.t > 3.5) Input.endManeuver();
+        }
+      }
+    }
+    inp.pitch = pitch; inp.roll = roll; inp.yaw = yaw;
+  },
+
+  endManeuver: function () {
+    Input.man = null;
+    Input.manCool = CONFIG.maneuver.cooldown;
+  }
+};
+/* ==========================================================================
+ * 카메라: 3인칭 추격 / 콕핏 (C로 바꾼다. 미사일 시점은 Phase 2에서 더한다)
+ * - 마우스 에임: 3인칭 카메라는 조준 방향을 보고, 수평선은 늘 수평이다 (기체가 화면 안에서 기울며 돈다)
+ * - 직접 조종: 카메라가 기체 뒤에 붙어 기체와 함께 기운다 (살짝 늦게 따라와 움직임이 느껴진다)
+ * - 애프터버너·빠른 속도에서 시야각이 넓어지고, 애프터버너·높은 G·실속에서 화면이 흔들린다
+ * - 추락하면 폭발 지점을 천천히 돌며 비춘다
+ * 조준원(마우스가 가리키는 방향)과 기수 표시(기체가 실제로 향한 방향)도 여기서 화면에 놓는다
+ * ========================================================================== */
+const Cam = {
+  VIEWS: ['chase', 'cockpit'],
+  view: 0,
+  ready: false,           // false면 다음 프레임에 부드럽게 따라가지 않고 바로 자리를 잡는다
+  dir: new THREE.Vector3(0, 0, -1),
+  up: new THREE.Vector3(0, 1, 0),
+  fov: CONFIG.render.fov,
+  orbit: 0,
+  _a: new THREE.Vector3(), _b: new THREE.Vector3(), _c: new THREE.Vector3(), _p: new THREE.Vector3(),
+
+  next: function () {
+    Cam.view = (Cam.view + 1) % Cam.VIEWS.length;
+    Cam.ready = false;
+  },
+
+  // v를 목표 t 쪽으로 rate 빠르기로 돌린다 (단위 벡터)
+  turn: function (v, t, rate, dt) {
+    if (!Cam.ready) { v.copy(t); return; }
+    v.lerp(t, 1 - Math.exp(-rate * dt)).normalize();
+  },
+
+  update: function (dt, p) {
+    const cam = World.camera, C = CONFIG.camera, fs = p.fs, aim = Input.mode === 'aim';
+    let fovT = CONFIG.render.fov;
+
+    if (p.dead) {
+      // 추락: 폭발 지점을 천천히 돈다
+      Cam.orbit += dt * 0.18;
+      const c = p.deadPos;
+      cam.up.set(0, 1, 0);
+      cam.position.set(c.x + Math.sin(Cam.orbit) * 95, Math.max(12, c.y) + 34, c.z + Math.cos(Cam.orbit) * 95);
+      cam.lookAt(c.x, Math.max(6, c.y), c.z);
+      Cam.ready = false;
+    } else {
+      const fwd = Cam._a.set(0, 0, -1).applyQuaternion(fs.q), jup = Cam._b.set(0, 1, 0).applyQuaternion(fs.q);
+      if (Cam.VIEWS[Cam.view] === 'chase') {
+        // 마우스 에임은 조준 방향을 거의 바로 따라간다 (마우스가 곧 카메라). 직접 조종은 기체 방향을 늦게 따라간다
+        Cam.turn(Cam.dir, aim ? Input.aimDir : fwd, aim ? 30 : C.turnLag, dt);
+        Cam.turn(Cam.up, aim ? Cam._c.set(0, 1, 0) : jup, aim ? 30 : C.turnLag, dt);
+        // 조준 방향이 거의 수직이면 '위'를 기체 위쪽으로 바꿔 화면이 뒤집히지 않게 한다
+        const upv = Cam._c.copy(Cam.up);
+        if (Math.abs(Cam.dir.dot(upv)) > 0.95) upv.copy(jup);
+        cam.position.copy(fs.pos).addScaledVector(Cam.dir, -C.dist).addScaledVector(upv, C.height);
+        cam.up.copy(upv);
+        cam.lookAt(Cam._p.copy(fs.pos).addScaledVector(Cam.dir, C.lookAhead).addScaledVector(upv, 1.0));
+      } else {
+        // 콕핏: 조종사 눈 위치. 에임이면 조준 방향을 둘러보고, 직접 조종이면 정면
+        const e = C.cockpit, eye = Cam._p.set(e[0], e[1], e[2]).applyQuaternion(fs.q).add(fs.pos);
+        Cam.turn(Cam.dir, aim ? Input.aimDir : fwd, 30, dt);
+        cam.position.copy(eye);
+        cam.up.copy(jup);
+        cam.lookAt(Cam._c.copy(eye).add(Cam.dir));
+      }
+      Cam.ready = true;
+      // 속도감: 애프터버너·빠른 속도에서 시야각을 넓힌다
+      fovT += fs.abK * C.fovAB + C.fovSpeed * Core.clamp((fs.mach - 0.4) / 0.6, 0, 1.2);
+      // 흔들림
+      const amp = fs.abK * C.shakeAB + Core.clamp((fs.gShow - 5) / 4, 0, 1) * C.shakeG + (fs.stallWarn ? C.shakeStall : 0);
+      if (amp > 0) {
+        const t = Main.simTime;
+        cam.rotateX(amp * (Math.sin(t * 37.1) + 0.6 * Math.sin(t * 61.7 + 1.3)));
+        cam.rotateY(amp * (Math.sin(t * 41.3 + 2.1) + 0.6 * Math.sin(t * 53.9)));
+      }
+    }
+    Cam.fov = Core.damp(Cam.fov, fovT, 3, dt);
+    if (Math.abs(cam.fov - Cam.fov) > 0.01) { cam.fov = Cam.fov; cam.updateProjectionMatrix(); }
+    Cam.reticles(p);
+  },
+
+  // 화면 표시: 조준원(마우스 에임)과 기수 표시
+  reticles: function (p) {
+    const fs = p.fs, show = !p.dead && !Main.paused;
+    Cam.place('aim', show && Input.mode === 'aim' ? Cam._p.copy(fs.pos).addScaledVector(Input.aimDir, 3000) : null);
+    Cam.place('nose', show ? Cam._p.copy(fs.pos).add(Cam._a.set(0, 0, -3000).applyQuaternion(fs.q)) : null);
+  },
+
+  place: function (id, wp) {
+    const el = Core.$(id);
+    if (!wp) { el.classList.add('off'); return; }
+    wp.project(World.camera);
+    if (wp.z > 1 || wp.z < -1) { el.classList.add('off'); return; }
+    const w = window.innerWidth, h = window.innerHeight;
+    el.classList.remove('off');
+    el.style.transform = 'translate(' + ((wp.x * 0.5 + 0.5) * w).toFixed(1) + 'px,' + ((-wp.y * 0.5 + 0.5) * h).toFixed(1) + 'px)';
+  }
+};
+/* ==========================================================================
+ * 메인: 부팅, 메인 루프(물리는 고정 간격, 그리기는 60fps 상한), 추락·다시 시작
+ * 입력은 Input(87_input.js), 카메라는 Cam(88_camera.js)이 맡는다
  * ========================================================================== */
 const Main = {
   simTime: 0,        // 게임 안에서 흐른 시간 (초)
@@ -1506,7 +2057,8 @@ const Main = {
   timeScale: 1,      // 1보다 작으면 슬로모션
   frames: 0,         // 그린 프레임 수 (테스트용)
   player: null,      // 내 전투기
-  hold: false,       // true면 게임 시간이 멈춘다 (화면은 계속 그림. 일시정지·테스트용)
+  hold: false,       // true면 게임 시간이 멈춘다 (화면은 계속 그림. 테스트용)
+  paused: false,     // 일시정지 (Esc로 마우스 잠금이 풀리면)
 
   boot: function () {
     try { World.init(); }
@@ -1515,21 +2067,47 @@ const Main = {
       Core.fatal('이 브라우저에서 WebGL을 시작할 수 없습니다. 하드웨어 가속이 켜져 있는지 확인해 주세요.');
       return;
     }
+    Fx.init();
     Main.spawnPlayer();
+    Input.init();
     requestAnimationFrame(Main.frame);
   },
 
-  // 내 전투기: 바다 위 600m를 230m/s로, 해 쪽에서 25° 돌린 방향으로 날며 시작한다
+  setPaused: function (on) { Main.paused = !!on; },
+
+  // 내 전투기를 만든다 (모델·베이퍼는 한 번만 만들고, 다시 시작할 때는 respawn으로 상태만 되돌린다)
   spawnPlayer: function () {
-    const jet = Jet.create(), fs = Flight.create();
-    const heading = (CONFIG.env.presets[World.envKey].sun[0] + 25) * Core.DEG;
-    Flight.place(fs, 0, 600, 0, heading, 230);
+    const jet = Jet.create();
     World.scene.add(jet.root);
     Main.player = {
-      jet: jet, fs: fs, inp: Flight.input(),
-      vapor: [new Fx.Trail({ life: 0.3 }), new Fx.Trail({ life: 0.3 })]   // 날개 끝 베이퍼 (오른쪽, 왼쪽). 금방 흩어진다
+      jet: jet, fs: null, inp: null,
+      vapor: [new Fx.Trail({ life: 0.3 }), new Fx.Trail({ life: 0.3 })],   // 날개 끝 베이퍼 (오른쪽, 왼쪽). 금방 흩어진다
+      dead: false, deadT: 0, deadPos: new THREE.Vector3(), lastVel: new THREE.Vector3()
     };
+    Main.respawn();
+  },
+
+  // 바다 위 600m를 230m/s로, 해 쪽에서 25° 돌린 방향으로 날며 (다시) 시작한다
+  respawn: function () {
+    const p = Main.player, fs = Flight.create();
+    const heading = (CONFIG.env.presets[World.envKey].sun[0] + 25) * Core.DEG;
+    Flight.place(fs, 0, 600, 0, heading, 230);
+    fs.thrust = CONFIG.flight.thrustMil * 0.8;
+    p.fs = fs; p.inp = Flight.input();
+    p.dead = false; p.deadT = 0;
+    p.jet.root.visible = true;
+    Input.resetAim(fs);
+    Cam.ready = false;
     Main.syncPlayer();
+  },
+
+  // 바다에 부딪힘: 폭발하고 잠시 뒤 다시 시작
+  crash: function () {
+    const p = Main.player;
+    p.dead = true; p.deadT = 0;
+    p.deadPos.copy(p.fs.pos);
+    Fx.explode(p.fs.pos, p.lastVel, 1.4);
+    p.jet.root.visible = false;
   },
 
   // 외부 파일론에 달린 미사일 수 (항력에 들어간다)
@@ -1551,22 +2129,24 @@ const Main = {
       const w = Jet.WINGTIPS[i];
       p.vapor[i].push(jet.root.localToWorld(Main._tip.set(w[0], w[1], w[2])), v, Main.simTime);
     }
-    // 기본 추격 카메라: 기체 뒤 24m, 위 4.5m (5번 '조작·카메라'에서 부드럽게 따라가는 카메라와 시점 전환으로 바꾼다)
-    const cam = World.camera, back = Main._tip.set(0, 4.5, 24).applyQuaternion(fs.q);
-    cam.position.copy(fs.pos).add(back);
-    cam.up.set(0, 1, 0).applyQuaternion(fs.q);
-    cam.lookAt(Main._tip.set(0, 1.5, 0).applyQuaternion(fs.q).add(fs.pos));
   },
 
   // 고정 간격 한 번의 게임 계산. 비행·무기·AI 같은 시스템이 생기면 여기서 차례로 부른다
   update: function (dt) {
     Main.simTime += dt;
     const p = Main.player;
-    if (p) {
-      p.fs.stores = Main.countStores(p.jet);
-      Flight.step(p.fs, p.inp, dt);
-      Jet.update(p.jet, dt);
+    if (!p) return;
+    if (p.dead) {
+      p.deadT += dt;
+      if (p.deadT >= CONFIG.crash.respawn) Main.respawn();
+      return;
     }
+    p.fs.stores = Main.countStores(p.jet);
+    Input.step(dt, p);
+    p.lastVel.copy(p.fs.vel);
+    Flight.step(p.fs, p.inp, dt);
+    Jet.update(p.jet, dt);
+    if (p.fs.crashed) Main.crash();
   },
 
   // 테스트용: 화면과 상관없이 n번 계산을 진행한다
@@ -1581,12 +2161,12 @@ const Main = {
     const dt = Main.lastT ? Math.min((t - Main.lastT) / 1000, S.maxFrameDt) : 0;
     Main.lastT = t;
 
-    if (!Main.hold) Main.acc += dt * Main.timeScale;
+    if (!Main.hold && !Main.paused) Main.acc += dt * Main.timeScale;
     let n = 0;
     while (Main.acc >= S.step && n < S.maxSteps) { Main.update(S.step); Main.acc -= S.step; n++; }
     if (n === S.maxSteps) Main.acc = 0;                               // 너무 밀리면 남은 시간은 버린다
 
-    if (Main.player) Main.syncPlayer();
+    if (Main.player) { Main.syncPlayer(); Cam.update(dt, Main.player); }
     Fx.update(Main.simTime, World.camera.position);
     World.update(Main.simTime);
     World.render();

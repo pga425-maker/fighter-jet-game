@@ -4,7 +4,7 @@ import { execFileSync } from 'child_process';
 const { browser, page, logs } = await open({ W: 960, H: 600 });
 const info = await page.evaluate(() => {
   const d = window.__dbg;
-  d.Main.hold = true; d.Main.syncPlayer = () => {};
+  d.Main.hold = true; d.Main.syncPlayer = () => {}; d.Cam.update = () => {}; d.Input.showMenu(false);
   d.Main.player.jet.root.visible = false;
   d.World.setEnv('day');
   d.World.camera.fov = 34; d.World.camera.updateProjectionMatrix();

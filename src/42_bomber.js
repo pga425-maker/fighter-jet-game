@@ -33,19 +33,18 @@ const Bomber = {
     }
     return Bomber.NOSE_Z + T[T.length - 1][1];
   },
-  smooth: function (e0, e1, v) { const t = Core.clamp((v - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); },
 
   // 두께 비율: 가운데 몸통은 두껍고 바깥 날개는 얇다
-  thick: function (x) { return Core.lerp(0.12, 0.065, Bomber.smooth(1.5, 9.5, Math.abs(x))); },
+  thick: function (x) { return Core.lerp(0.12, 0.065, Core.smooth(1.5, 9.5, Math.abs(x))); },
   // 엔진 덮개가 솟은 정도 (x 방향): 2.4~8.0m 사이, 두 엔진 사이가 살짝 오목
   engX: function (x) {
     const ax = Math.abs(x);
-    return Bomber.smooth(2.2, 2.9, ax) * (1 - Bomber.smooth(7.4, 8.2, ax)) * (1 - 0.22 * Math.exp(-Math.pow((ax - 5.2) / 0.45, 2)));
+    return Core.smooth(2.2, 2.9, ax) * (1 - Core.smooth(7.4, 8.2, ax)) * (1 - 0.22 * Math.exp(-Math.pow((ax - 5.2) / 0.45, 2)));
   },
   // 엔진 덮개 (시위 방향): 흡입구에서 확 솟고 배기구로 갈수록 낮아진다
-  engS: function (s) { return Bomber.smooth(0.235, 0.27, s) * (1 - Bomber.smooth(0.55, 0.8, s)); },
+  engS: function (s) { return Core.smooth(0.235, 0.27, s) * (1 - Core.smooth(0.55, 0.8, s)); },
   // 조종석 혹
-  cockpit: function (x, s) { return 0.62 * Math.exp(-Math.pow(x / 1.75, 2)) * Bomber.smooth(0.05, 0.2, s) * (1 - Bomber.smooth(0.3, 0.55, s)); },
+  cockpit: function (x, s) { return 0.62 * Math.exp(-Math.pow(x / 1.75, 2)) * Core.smooth(0.05, 0.2, s) * (1 - Core.smooth(0.3, 0.55, s)); },
 
   // 날개 위·아래 면의 점 (x: 옆 위치, s: 앞전 0 ~ 뒷전 1)
   surf: function (x, s, top) {
