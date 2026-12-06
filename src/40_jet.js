@@ -15,6 +15,11 @@ const Jet = {
     mr: { len: 3.65, r: 0.089, mid: true }      // 중거리 레이더
   },
   BAY: { openTime: 0.35, pushTime: 0.22, pushDist: 0.9, holdTime: 0.25 },
+  // 엔진 화염: 색은 선형 RGB [안쪽 심, 가운데, 노즐 쪽 푸른 기운], 길이(m)는 보통 출력·애프터버너
+  // (스킨마다 화염 색이 달라지도록 Phase 5에서 바꿔 끼운다)
+  FLAME: { core: [1.0, 0.86, 0.55], mid: [1.0, 0.42, 0.10], base: [0.30, 0.45, 1.0], milLen: 1.3, abLen: 6.4, diamonds: 4 },
+  NOZZLES: [[0.78, -0.02, 9.55], [-0.78, -0.02, 9.55]],
+  WINGTIPS: [[6.9, -0.05, 4.6], [-6.9, -0.05, 4.6]],
 
   /* ---------- 도형 쌓기 도구 ---------- */
   // 삼각형을 쌓아 하나의 지오메트리로 만든다. 면마다 법선이 따로라 각진 스텔스 느낌이 난다
@@ -338,8 +343,82 @@ const Jet = {
     Jet.addSlot(jet, { kind: 'bay', bay: 'fwdR', type: 'sr', x: 0.39, y: -0.63, z: -2.55 });
     Jet.addSlot(jet, { kind: 'bay', bay: 'fwdL', type: 'sr', x: -0.39, y: -0.63, z: -2.55 });
 
+    Jet.makeFlames(jet);
     Jet.updateDoors(jet);
     return jet;
+  },
+
+  /* ---------- 엔진 화염 ----------
+   * 노즐마다 원뿔 두 겹(바깥 불꽃 + 안쪽 심)과 노즐 안쪽 달아오름. 빛을 더하는 방식(가산 혼합)이라 겹칠수록 밝다
+   * 보통 출력에서는 짧고 희미한 열기, 애프터버너에서는 길고 밝은 불꽃 + 충격파 무늬(마름모) */
+  makeFlames: function (jet) {
+    const FL = Jet.FLAME;
+    const U = {
+      uAB: { value: 0 }, uThr: { value: 0 }, uTime: { value: 0 }, uDia: { value: FL.diamonds },
+      uC0: { value: new THREE.Vector3().fromArray(FL.core) }, uC1: { value: new THREE.Vector3().fromArray(FL.mid) }, uC2: { value: new THREE.Vector3().fromArray(FL.base) }
+    };
+    const mk = function (inner) {
+      return new THREE.ShaderMaterial({
+        uniforms: Object.assign({ uInner: { value: inner ? 1 : 0 } }, U),
+        vertexShader:
+          'varying float vLen;\nvarying vec3 vN;\nvarying vec3 vV;\n' +
+          'void main(){\n' +
+          '  vLen = position.z;\n' +
+          '  vec4 wp = modelMatrix * vec4(position, 1.0);\n' +
+          '  vN = normalize(mat3(modelMatrix) * normal);\n' +
+          '  vV = normalize(cameraPosition - wp.xyz);\n' +
+          '  gl_Position = projectionMatrix * viewMatrix * wp;\n' +
+          '}\n',
+        fragmentShader:
+          'uniform float uAB;\nuniform float uThr;\nuniform float uTime;\nuniform float uDia;\nuniform float uInner;\n' +
+          'uniform vec3 uC0;\nuniform vec3 uC1;\nuniform vec3 uC2;\n' +
+          'varying float vLen;\nvarying vec3 vN;\nvarying vec3 vV;\n' +
+          'void main(){\n' +
+          '  float facing = abs(dot(normalize(vN), normalize(vV)));\n' +           // 원뿔 가운데가 밝고 가장자리는 옅게
+          '  float along = pow(1.0 - vLen, 1.5);\n' +
+          '  float shock = mix(1.0, 0.62 + 0.38 * cos(vLen * uDia * 6.2832), uAB * (1.0 - vLen));\n' +
+          '  float flick = 0.88 + 0.12 * sin(uTime * 63.0 + vLen * 21.0) * sin(uTime * 41.0);\n' +
+          '  vec3 col = mix(uC2, uC1, smoothstep(0.0, 0.3, vLen));\n' +
+          '  col = mix(col, uC0, uInner * (1.0 - vLen));\n' +
+          '  float power = mix(0.22 * uThr, 1.25, uAB);\n' +
+          '  float a = facing * facing * along * shock * flick * power;\n' +
+          '  gl_FragColor = vec4(col * a, 1.0);' + World.GLSL_OUT +
+          '}\n',
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
+      });
+    };
+    // 원뿔: 밑면이 노즐 끝(z=0), 꼭짓점이 뒤쪽(z=1). 길이는 z 배율로 늘린다
+    const cone = function (r) { return new THREE.ConeGeometry(r, 1, 18, 1, true).translate(0, 0.5, 0).rotateX(Math.PI / 2); };
+    const outerGeo = cone(0.47), innerGeo = cone(0.27), outerMat = mk(false), innerMat = mk(true);
+    const glowMat = new THREE.MeshBasicMaterial({ color: 0xff6a20, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+    jet.flames = [];
+    for (let i = 0; i < Jet.NOZZLES.length; i++) {
+      const n = Jet.NOZZLES[i];
+      const outer = new THREE.Mesh(outerGeo, outerMat), inner = new THREE.Mesh(innerGeo, innerMat);
+      outer.position.set(n[0], n[1], n[2]); inner.position.set(n[0], n[1], n[2]);
+      outer.renderOrder = inner.renderOrder = 20;
+      const glow = new THREE.Mesh(new THREE.CircleGeometry(0.46, 14), glowMat);
+      glow.position.set(n[0], n[1], 8.82);
+      jet.root.add(outer, inner, glow);
+      jet.flames.push({ outer: outer, inner: inner });
+    }
+    jet.flameU = U;
+    jet.glowMat = glowMat;
+  },
+
+  // 엔진 상태를 화염에 반영 (throttle 0~1, abK 애프터버너 0~1, t 시각)
+  setEngine: function (jet, throttle, abK, t) {
+    const FL = Jet.FLAME, U = jet.flameU;
+    U.uAB.value = abK; U.uThr.value = throttle; U.uTime.value = t;
+    const flick = 1 + 0.05 * Math.sin(t * 37) + 0.03 * Math.sin(t * 91);
+    const len = Core.lerp(FL.milLen * (0.25 + 0.75 * throttle), FL.abLen, abK) * flick;
+    for (let i = 0; i < jet.flames.length; i++) {
+      const f = jet.flames[i];
+      f.outer.scale.set(1 + 0.12 * abK, 1 + 0.12 * abK, len);
+      f.inner.scale.set(1, 1, len * 0.55);
+      f.outer.visible = f.inner.visible = len > 0.05;
+    }
+    jet.glowMat.opacity = 0.15 + 0.35 * throttle + 0.5 * abK;
   },
 
   // 파일론 위치: 주익 아래, 날개 시위의 55% 지점. rank 0이 가장 안쪽

@@ -109,6 +109,41 @@ const CONFIG = {
     ],
     rippleFade: 45,       // 잔물결은 (파장 × 이 값) 거리쯤에서 사라진다 (먼 곳 반짝임 깜빡거림 방지)
     sunSpec: [1100, 70]   // 햇빛 반사 날카로움 [가까이, 멀리]. 멀수록 넓게 퍼져 '햇빛 길'이 생긴다
+  },
+
+  // 비행 물리 (단위: kg, m, s, N). 조종간 → 원하는 G → 필요한 받음각 → 기수 회전 → 양력이 진로를 꺾는다
+  flight: {
+    mass: 24000,          // 무장 포함 무게
+    wingArea: 78,         // 날개 면적 (m²)
+    clAlpha: 4.2,         // 받음각 1라디안당 양력계수
+    alphaLimit: 20,       // 조종 컴퓨터가 허용하는 최대 받음각 (°)
+    alphaStall: 26,       // 이 각을 넘으면 양력이 무너진다 (°)
+    cd0: 0.024,           // 기본 항력계수
+    kInduced: 0.12,       // 양력을 만들 때 생기는 항력 (많이 당길수록 속도가 빨리 준다)
+    cdBrake: 0.09,        // 에어브레이크를 다 폈을 때 더하는 항력
+    cdStore: 0.0012,      // 외부 파일론 미사일 1발당 더하는 항력 (8발이면 꽤 느려진다)
+    waveDrag: 0.030,      // 음속 근처(마하 0.8~1.05)에서 늘어나는 항력. 저고도에서 음속을 넘기 어렵게 만든다
+    thrustMil: 200000,    // 애프터버너 없이 최대 추력 (N, 해수면)
+    thrustAB: 330000,     // 애프터버너 최대 추력
+    idle: 0.06,           // 스로틀 0일 때 추력 비율
+    spool: 1.1,           // 엔진 추력이 목표까지 따라가는 시간 (초)
+    abSpool: 0.3,         // 애프터버너가 켜지고 꺼지는 시간
+    throttleRate: 0.55,   // W/S를 누르고 있을 때 1초에 바뀌는 스로틀 양
+    gMax: 9,              // 최대 G (당김)
+    gMin: -3,             // 최소 G (밈)
+    pitchRateMax: 0.62,   // 최대 기수 회전 속도 (rad/s, 약 36°/s)
+    rollRateMax: 4.2,     // 최대 롤 속도 (rad/s, 약 240°/s)
+    yawRateMax: 0.32,     // 최대 요 속도 (rad/s)
+    qRef: 14000,          // 이 동압(약 150m/s, 해수면)부터 조종면이 제대로 듣는다
+    alphaGain: 6.0,       // 받음각 오차를 기수 회전으로 바꾸는 세기
+    pitchResp: 6, rollResp: 7, yawResp: 3,   // 조종 반응 빠르기
+    sideslipDamp: 2.5,    // 옆미끄러짐을 자동으로 바로잡는 세기
+    sideForce: 1.6,       // 옆미끄러짐에 맞서는 옆힘 계수
+    crashY: 2.0,          // 이 높이 아래로 내려가면 바다에 충돌
+    // 애프터버너 게이지 (A 방식): 쓰면 줄고 끄면 다시 찬다. 계속 쓰면 과열로 잠깐 못 쓴다
+    ab: { duration: 12, regen: 18, regenDelay: 1.0, heatRate: 1 / 9, coolRate: 1 / 5, unlock: 0.4 },
+    // 날개 끝 베이퍼: 이 G부터 생기기 시작해서 +3G에서 가장 진하다
+    vaporG: 4.5
   }
 };
 
@@ -425,6 +460,91 @@ const World = {
   }
 };
 /* ==========================================================================
+ * 효과(Fx): 날개 끝 베이퍼 같은 꼬리 리본
+ * (폭발·연기 트레일·예광탄은 Phase 2에서 여기에 더한다)
+ * ========================================================================== */
+const Fx = {
+  trails: [],
+
+  /* ---------- 꼬리 리본 ----------
+   * 매 프레임 한 점씩 남기고, 점은 life초 동안 옅어지며 퍼진다.
+   * 리본은 늘 카메라를 보게 펴서 어느 방향에서 봐도 납작해지지 않는다 */
+  Trail: class {
+    constructor(o) {
+      this.max = o.max || 64;
+      this.life = o.life || 0.7;
+      this.width = o.width || 0.22;
+      this.spread = o.spread || 1.6;         // 끝으로 갈수록 몇 배까지 넓어지는지
+      this.alpha = o.alpha || 0.55;
+      this.nearFade = o.nearFade || [6, 26];  // 카메라와 이 거리(m) 사이에서 옅어진다
+      this.pts = [];                         // { x, y, z, a(진하기), t(남긴 시각) }
+      const n = this.max * 2;
+      this.posArr = new Float32Array(n * 3);
+      this.aArr = new Float32Array(n);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(this.posArr, 3));
+      geo.setAttribute('aA', new THREE.BufferAttribute(this.aArr, 1));
+      const idx = [];
+      for (let i = 0; i + 1 < this.max; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+      geo.setIndex(idx);
+      geo.setDrawRange(0, 0);
+      this.geo = geo;
+      this.mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+        uniforms: { uCol: { value: new THREE.Vector3().fromArray(o.color || [0.95, 0.97, 1.0]) } },
+        vertexShader:
+          'attribute float aA;\nvarying float vA;\n' +
+          'void main(){ vA = aA; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }\n',
+        fragmentShader:
+          'uniform vec3 uCol;\nvarying float vA;\n' +
+          'void main(){ gl_FragColor = vec4(uCol, vA);' + World.GLSL_OUT + '}\n',
+        transparent: true, depthWrite: false, side: THREE.DoubleSide
+      }));
+      this.mesh.frustumCulled = false;
+      this.mesh.renderOrder = 10;
+      World.scene.add(this.mesh);
+      Fx.trails.push(this);
+    }
+
+    // 지금 위치에 점 하나. a가 0이면 끊긴 구간 (이전 리본과 이어지지 않게 남기지 않는다)
+    push(p, a, t) {
+      if (a <= 0.01) { if (this.pts.length && this.pts[this.pts.length - 1].a > 0) this.pts.push({ x: p.x, y: p.y, z: p.z, a: 0, t: t }); }
+      else this.pts.push({ x: p.x, y: p.y, z: p.z, a: a, t: t });
+      while (this.pts.length > this.max) this.pts.shift();
+    }
+
+    update(t, cam) {
+      while (this.pts.length && t - this.pts[0].t > this.life) this.pts.shift();
+      const n = this.pts.length;
+      if (n < 2) { this.geo.setDrawRange(0, 0); return; }
+      const P = this.posArr, A = this.aArr;
+      for (let i = 0; i < n; i++) {
+        const p = this.pts[i], q = this.pts[Math.min(n - 1, i + 1)], o = this.pts[Math.max(0, i - 1)];
+        // 리본 진행 방향 × 카메라 방향 = 리본을 펼 방향
+        const dx = q.x - o.x, dy = q.y - o.y, dz = q.z - o.z;
+        const cx = cam.x - p.x, cy = cam.y - p.y, cz = cam.z - p.z;
+        let sx = dy * cz - dz * cy, sy = dz * cx - dx * cz, sz = dx * cy - dy * cx;
+        const sl = Math.sqrt(sx * sx + sy * sy + sz * sz) || 1;
+        const age = (t - p.t) / this.life;
+        const hw = this.width * 0.5 * (1 + (this.spread - 1) * age) / sl;
+        sx *= hw; sy *= hw; sz *= hw;
+        P[i * 6] = p.x - sx; P[i * 6 + 1] = p.y - sy; P[i * 6 + 2] = p.z - sz;
+        P[i * 6 + 3] = p.x + sx; P[i * 6 + 4] = p.y + sy; P[i * 6 + 5] = p.z + sz;
+        const cd = Math.sqrt(cx * cx + cy * cy + cz * cz);
+        const near = Core.clamp((cd - this.nearFade[0]) / (this.nearFade[1] - this.nearFade[0]), 0, 1);   // 카메라 바로 옆을 지나는 부분은 투명하게
+        const a = p.a * this.alpha * (1 - age) * Math.min(1, i / 3) * near;    // 꼬리 끝과 첫 점은 부드럽게
+        A[i * 2] = a; A[i * 2 + 1] = a;
+      }
+      this.geo.attributes.position.needsUpdate = true;
+      this.geo.attributes.aA.needsUpdate = true;
+      this.geo.setDrawRange(0, (n - 1) * 6);
+    }
+  },
+
+  update: function (t, cam) {
+    for (let i = 0; i < Fx.trails.length; i++) Fx.trails[i].update(t, cam);
+  }
+};
+/* ==========================================================================
  * 전투기 모델: 5세대 스텔스 멀티롤기 느낌의 오리지널 디자인 (길이 약 19m, 날개폭 약 14m)
  * 몸체 좌표: 기수 -Z, 오른쪽 +X, 위 +Y (단위 m)
  * - 외부 파일론 8발 (양쪽 주익 아래 4개씩) + 내부 무장창 6발 (가운데 4발, 앞쪽 좌우 1발씩)
@@ -441,6 +561,11 @@ const Jet = {
     mr: { len: 3.65, r: 0.089, mid: true }      // 중거리 레이더
   },
   BAY: { openTime: 0.35, pushTime: 0.22, pushDist: 0.9, holdTime: 0.25 },
+  // 엔진 화염: 색은 선형 RGB [안쪽 심, 가운데, 노즐 쪽 푸른 기운], 길이(m)는 보통 출력·애프터버너
+  // (스킨마다 화염 색이 달라지도록 Phase 5에서 바꿔 끼운다)
+  FLAME: { core: [1.0, 0.86, 0.55], mid: [1.0, 0.42, 0.10], base: [0.30, 0.45, 1.0], milLen: 1.3, abLen: 6.4, diamonds: 4 },
+  NOZZLES: [[0.78, -0.02, 9.55], [-0.78, -0.02, 9.55]],
+  WINGTIPS: [[6.9, -0.05, 4.6], [-6.9, -0.05, 4.6]],
 
   /* ---------- 도형 쌓기 도구 ---------- */
   // 삼각형을 쌓아 하나의 지오메트리로 만든다. 면마다 법선이 따로라 각진 스텔스 느낌이 난다
@@ -764,8 +889,82 @@ const Jet = {
     Jet.addSlot(jet, { kind: 'bay', bay: 'fwdR', type: 'sr', x: 0.39, y: -0.63, z: -2.55 });
     Jet.addSlot(jet, { kind: 'bay', bay: 'fwdL', type: 'sr', x: -0.39, y: -0.63, z: -2.55 });
 
+    Jet.makeFlames(jet);
     Jet.updateDoors(jet);
     return jet;
+  },
+
+  /* ---------- 엔진 화염 ----------
+   * 노즐마다 원뿔 두 겹(바깥 불꽃 + 안쪽 심)과 노즐 안쪽 달아오름. 빛을 더하는 방식(가산 혼합)이라 겹칠수록 밝다
+   * 보통 출력에서는 짧고 희미한 열기, 애프터버너에서는 길고 밝은 불꽃 + 충격파 무늬(마름모) */
+  makeFlames: function (jet) {
+    const FL = Jet.FLAME;
+    const U = {
+      uAB: { value: 0 }, uThr: { value: 0 }, uTime: { value: 0 }, uDia: { value: FL.diamonds },
+      uC0: { value: new THREE.Vector3().fromArray(FL.core) }, uC1: { value: new THREE.Vector3().fromArray(FL.mid) }, uC2: { value: new THREE.Vector3().fromArray(FL.base) }
+    };
+    const mk = function (inner) {
+      return new THREE.ShaderMaterial({
+        uniforms: Object.assign({ uInner: { value: inner ? 1 : 0 } }, U),
+        vertexShader:
+          'varying float vLen;\nvarying vec3 vN;\nvarying vec3 vV;\n' +
+          'void main(){\n' +
+          '  vLen = position.z;\n' +
+          '  vec4 wp = modelMatrix * vec4(position, 1.0);\n' +
+          '  vN = normalize(mat3(modelMatrix) * normal);\n' +
+          '  vV = normalize(cameraPosition - wp.xyz);\n' +
+          '  gl_Position = projectionMatrix * viewMatrix * wp;\n' +
+          '}\n',
+        fragmentShader:
+          'uniform float uAB;\nuniform float uThr;\nuniform float uTime;\nuniform float uDia;\nuniform float uInner;\n' +
+          'uniform vec3 uC0;\nuniform vec3 uC1;\nuniform vec3 uC2;\n' +
+          'varying float vLen;\nvarying vec3 vN;\nvarying vec3 vV;\n' +
+          'void main(){\n' +
+          '  float facing = abs(dot(normalize(vN), normalize(vV)));\n' +           // 원뿔 가운데가 밝고 가장자리는 옅게
+          '  float along = pow(1.0 - vLen, 1.5);\n' +
+          '  float shock = mix(1.0, 0.62 + 0.38 * cos(vLen * uDia * 6.2832), uAB * (1.0 - vLen));\n' +
+          '  float flick = 0.88 + 0.12 * sin(uTime * 63.0 + vLen * 21.0) * sin(uTime * 41.0);\n' +
+          '  vec3 col = mix(uC2, uC1, smoothstep(0.0, 0.3, vLen));\n' +
+          '  col = mix(col, uC0, uInner * (1.0 - vLen));\n' +
+          '  float power = mix(0.22 * uThr, 1.25, uAB);\n' +
+          '  float a = facing * facing * along * shock * flick * power;\n' +
+          '  gl_FragColor = vec4(col * a, 1.0);' + World.GLSL_OUT +
+          '}\n',
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
+      });
+    };
+    // 원뿔: 밑면이 노즐 끝(z=0), 꼭짓점이 뒤쪽(z=1). 길이는 z 배율로 늘린다
+    const cone = function (r) { return new THREE.ConeGeometry(r, 1, 18, 1, true).translate(0, 0.5, 0).rotateX(Math.PI / 2); };
+    const outerGeo = cone(0.47), innerGeo = cone(0.27), outerMat = mk(false), innerMat = mk(true);
+    const glowMat = new THREE.MeshBasicMaterial({ color: 0xff6a20, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+    jet.flames = [];
+    for (let i = 0; i < Jet.NOZZLES.length; i++) {
+      const n = Jet.NOZZLES[i];
+      const outer = new THREE.Mesh(outerGeo, outerMat), inner = new THREE.Mesh(innerGeo, innerMat);
+      outer.position.set(n[0], n[1], n[2]); inner.position.set(n[0], n[1], n[2]);
+      outer.renderOrder = inner.renderOrder = 20;
+      const glow = new THREE.Mesh(new THREE.CircleGeometry(0.46, 14), glowMat);
+      glow.position.set(n[0], n[1], 8.82);
+      jet.root.add(outer, inner, glow);
+      jet.flames.push({ outer: outer, inner: inner });
+    }
+    jet.flameU = U;
+    jet.glowMat = glowMat;
+  },
+
+  // 엔진 상태를 화염에 반영 (throttle 0~1, abK 애프터버너 0~1, t 시각)
+  setEngine: function (jet, throttle, abK, t) {
+    const FL = Jet.FLAME, U = jet.flameU;
+    U.uAB.value = abK; U.uThr.value = throttle; U.uTime.value = t;
+    const flick = 1 + 0.05 * Math.sin(t * 37) + 0.03 * Math.sin(t * 91);
+    const len = Core.lerp(FL.milLen * (0.25 + 0.75 * throttle), FL.abLen, abK) * flick;
+    for (let i = 0; i < jet.flames.length; i++) {
+      const f = jet.flames[i];
+      f.outer.scale.set(1 + 0.12 * abK, 1 + 0.12 * abK, len);
+      f.inner.scale.set(1, 1, len * 0.55);
+      f.outer.visible = f.inner.visible = len > 0.05;
+    }
+    jet.glowMat.opacity = 0.15 + 0.35 * throttle + 0.5 * abK;
   },
 
   // 파일론 위치: 주익 아래, 날개 시위의 55% 지점. rank 0이 가장 안쪽
@@ -860,6 +1059,176 @@ const Jet = {
   }
 };
 /* ==========================================================================
+ * 비행 물리: 추력·양력·항력·중력, 받음각(AoA), 실속, G, 애프터버너 게이지·과열
+ * 플레이어와 적기가 같이 쓴다. 상태(fs)와 조종 입력(inp)을 받아 고정 간격으로 한 걸음씩 진행한다
+ *
+ * 조종 방식 (실제 전투기의 플라이 바이 와이어처럼):
+ *   조종간(pitch -1~1) → 원하는 G (놓으면 1G, 끝까지 당기면 9G, 밀면 -3G)
+ *   → 그 G를 내는 데 필요한 받음각 → 기수를 그 받음각까지 돌림 → 양력이 진로를 꺾는다
+ *   속도가 느리면 받음각 한계로도 무게를 못 버텨서 저절로 기수가 떨어진다 (= 실속)
+ *
+ * 몸체 축: 기수 -Z, 오른쪽 +X, 위 +Y
+ * ========================================================================== */
+const Flight = {
+  G: 9.81,
+  // 계산용 임시 객체 (매 걸음 새로 만들지 않는다)
+  _fwd: new THREE.Vector3(), _up: new THREE.Vector3(), _right: new THREE.Vector3(),
+  _vb: new THREE.Vector3(), _vd: new THREE.Vector3(), _f: new THREE.Vector3(), _t: new THREE.Vector3(),
+  _qi: new THREE.Quaternion(), _dq: new THREE.Quaternion(), _w: new THREE.Vector3(),
+
+  create: function (o) {
+    o = o || {};
+    const fs = {
+      pos: new THREE.Vector3(), vel: new THREE.Vector3(), q: new THREE.Quaternion(),
+      acc: new THREE.Vector3(),          // 지난 걸음의 가속도 (진로가 꺾이는 빠르기 계산용)
+      rate: new THREE.Vector3(),         // 실제 회전 속도: x 피치(기수 올림+), y 요(기수 오른쪽+), z 롤(오른쪽 날개 내림+)
+      throttle: o.throttle !== undefined ? o.throttle : 0.8,
+      thrust: 0, abK: 0, ab: false,
+      abGauge: 1, heat: 0, overheat: false, abIdle: 9,
+      brake: 0, stores: 0,               // stores: 외부 파일론에 달린 미사일 수 (항력)
+      speed: 0, mach: 0, aoa: 0, beta: 0, g: 1, gShow: 1, alt: 0,
+      stall: false, stallWarn: false, crashed: false
+    };
+    return fs;
+  },
+
+  // 조종 입력: pitch·roll·yaw -1~1, throttle 0~1, ab 애프터버너, brake 에어브레이크 0~1
+  input: function () { return { pitch: 0, roll: 0, yaw: 0, throttle: 0.8, ab: false, brake: 0 }; },
+
+  // 위치·방향·속도를 정한다 (heading: 방위각 rad, 0 = -Z 쪽)
+  place: function (fs, x, y, z, heading, speed) {
+    fs.pos.set(x, y, z);
+    fs.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -heading);
+    fs.vel.set(0, 0, -speed).applyQuaternion(fs.q);
+    fs.thrust = 0; fs.rate.set(0, 0, 0); fs.crashed = false;
+    fs.speed = speed;
+  },
+
+  // 공기: 밀도(kg/m³)와 음속(m/s). 높을수록 공기가 옅어져 양력·추력·항력이 다 준다
+  rho: function (h) { return 1.225 * Math.exp(-Math.max(0, h) / 9100); },
+  soundSpeed: function (h) { return Math.max(295, 340.3 - 0.0041 * Math.max(0, h)); },
+
+  // 이 높이에서 1G 수평 비행이 가능한 최저 속도 (받음각 한계 기준)
+  stallSpeed: function (fs) {
+    const P = CONFIG.flight;
+    return Math.sqrt(2 * P.mass * Flight.G / (Flight.rho(fs.pos.y) * P.wingArea * P.clAlpha * P.alphaLimit * Core.DEG));
+  },
+
+  // 받음각 → 양력계수. 실속각을 넘으면 양력이 무너진다
+  liftCoef: function (a) {
+    const P = CONFIG.flight, as = P.alphaStall * Core.DEG, aa = Math.abs(a);
+    if (aa <= as) return P.clAlpha * a;
+    return Math.sign(a) * P.clAlpha * as * Math.max(0.35, 1 - 1.5 * (aa - as));
+  },
+
+  step: function (fs, inp, dt) {
+    if (fs.crashed) return;
+    const P = CONFIG.flight, F = Flight, m = P.mass;
+    const fwd = F._fwd.set(0, 0, -1).applyQuaternion(fs.q);
+    const up = F._up.set(0, 1, 0).applyQuaternion(fs.q);
+    const right = F._right.set(1, 0, 0).applyQuaternion(fs.q);
+
+    // ---- 공기 상태 ----
+    const h = fs.pos.y, rho = F.rho(h);
+    const V = Math.max(1, fs.vel.length());
+    const qbar = 0.5 * rho * V * V, qS = qbar * P.wingArea;
+    const vb = F._vb.copy(fs.vel).applyQuaternion(F._qi.copy(fs.q).invert());   // 몸체 기준 속도
+    const alpha = Math.atan2(-vb.y, -vb.z);                                      // 받음각: 기수가 진로보다 위면 +
+    const beta = Math.atan2(vb.x, -vb.z);                                        // 옆미끄러짐: 진로가 기수 오른쪽이면 +
+    const eff = Core.clamp(qbar / P.qRef, 0.12, 1);                              // 느리면 조종면이 덜 듣는다
+
+    // ---- 조종 컴퓨터: 조종간 → 원하는 G → 필요한 받음각 → 기수 회전 ----
+    const nCmd = inp.pitch >= 0 ? 1 + inp.pitch * (P.gMax - 1) : 1 + inp.pitch * (1 - P.gMin);
+    const aLim = P.alphaLimit * Core.DEG;
+    const aCmd = Core.clamp(nCmd * m * F.G / (qS * P.clAlpha + 1e-6), -aLim * 0.6, aLim);
+    const pathRate = fs.acc.dot(up) / V;                                         // 진로가 위쪽(몸체 기준)으로 꺾이는 빠르기
+    const pitchCmd = Core.clamp(pathRate + P.alphaGain * (aCmd - alpha), -P.pitchRateMax * eff, P.pitchRateMax * eff);
+    const rollCmd = inp.roll * P.rollRateMax * eff;
+    const yawCmd = inp.yaw * P.yawRateMax * eff + P.sideslipDamp * beta;         // 옆미끄러짐은 저절로 바로잡는다
+    fs.rate.x += (pitchCmd - fs.rate.x) * (1 - Math.exp(-P.pitchResp * dt));
+    fs.rate.y += (yawCmd - fs.rate.y) * (1 - Math.exp(-P.yawResp * dt));
+    fs.rate.z += (rollCmd - fs.rate.z) * (1 - Math.exp(-P.rollResp * dt));
+
+    // 회전 적용: 몸체 축 기준 (피치 +X, 요는 -Y, 롤은 -Z 둘레)
+    const w = F._w.set(fs.rate.x, -fs.rate.y, -fs.rate.z), wl = w.length();
+    if (wl > 1e-9) {
+      F._dq.setFromAxisAngle(w.multiplyScalar(1 / wl), wl * dt);
+      fs.q.multiply(F._dq).normalize();
+    }
+
+    // ---- 엔진: 스로틀·애프터버너 → 추력 ----
+    const A = P.ab;
+    fs.throttle = Core.clamp(inp.throttle, 0, 1);
+    fs.ab = !!inp.ab && fs.abGauge > 0 && !fs.overheat;
+    if (fs.ab) {
+      fs.abGauge = Math.max(0, fs.abGauge - dt / A.duration);
+      fs.heat = Math.min(1, fs.heat + A.heatRate * dt);
+      fs.abIdle = 0;
+      if (fs.heat >= 1) fs.overheat = true;                                      // 과열: 식을 때까지 못 쓴다
+    } else {
+      fs.abIdle += dt;
+      if (fs.abIdle > A.regenDelay) fs.abGauge = Math.min(1, fs.abGauge + dt / A.regen);
+      fs.heat = Math.max(0, fs.heat - A.coolRate * dt);
+      if (fs.overheat && fs.heat <= A.unlock) fs.overheat = false;
+    }
+    fs.abK = Core.clamp(fs.abK + (fs.ab ? 1 : -1) * dt / P.abSpool, 0, 1);
+    const dens = Math.pow(rho / 1.225, 0.7);                                     // 높이 올라가면 추력도 준다
+    const thr = fs.ab ? 1 : fs.throttle;
+    const tTarget = (Core.lerp(P.idle, 1, thr) * P.thrustMil + fs.abK * (P.thrustAB - P.thrustMil)) * dens;
+    fs.thrust += (tTarget - fs.thrust) * (1 - Math.exp(-dt / P.spool * 3));
+    fs.brake += (Core.clamp(inp.brake, 0, 1) - fs.brake) * (1 - Math.exp(-dt * 4));
+
+    // ---- 힘 ----
+    const vd = F._vd.copy(fs.vel).multiplyScalar(1 / V);
+    const CL = F.liftCoef(alpha);
+    const mach = V / F.soundSpeed(h);
+    const wave = P.waveDrag * Core.clamp((mach - 0.8) / 0.25, 0, 1) * (1 - 0.3 * Core.clamp((mach - 1.2) / 0.4, 0, 1));
+    const CD = P.cd0 + P.kInduced * CL * CL + P.cdBrake * fs.brake + P.cdStore * fs.stores + wave;
+    const f = F._f.set(0, 0, 0);
+    const liftDir = F._t.crossVectors(right, vd).normalize();                   // 진로와 날개에 수직
+    f.addScaledVector(liftDir, qS * CL);
+    f.addScaledVector(vd, -qS * CD);
+    f.addScaledVector(right, -qS * P.sideForce * beta);
+    f.addScaledVector(fwd, fs.thrust);
+    // 가속도 (중력 포함) → 속도 → 위치
+    fs.acc.copy(f).multiplyScalar(1 / m);
+    fs.acc.y -= F.G;
+    fs.vel.addScaledVector(fs.acc, dt);
+    fs.pos.addScaledVector(fs.vel, dt);
+
+    // ---- 계기용 값 ----
+    fs.speed = fs.vel.length();
+    fs.mach = mach;
+    fs.aoa = alpha;
+    fs.beta = beta;
+    fs.alt = fs.pos.y;
+    fs.g = (fs.acc.dot(up) + F.G * up.y) / F.G;                                  // 조종사가 느끼는 G (몸체 위쪽 방향)
+    fs.gShow += (fs.g - fs.gShow) * (1 - Math.exp(-dt * 8));
+    const vs = F.stallSpeed(fs);
+    fs.stall = fs.speed < vs || Math.abs(alpha) > P.alphaStall * Core.DEG;
+    fs.stallWarn = fs.stall || fs.speed < vs * 1.25 || (alpha > aLim * 0.92 && fs.g < nCmd * 0.85);
+
+    if (fs.pos.y < P.crashY) {                                                   // 바다에 충돌
+      fs.pos.y = P.crashY;
+      fs.vel.set(0, 0, 0);
+      fs.crashed = true;
+    }
+  },
+
+  // 비행 상태를 3D 모델(Object3D)에 옮긴다
+  apply: function (fs, obj) {
+    obj.position.copy(fs.pos);
+    obj.quaternion.copy(fs.q);
+  },
+
+  // 날개 끝 베이퍼 진하기 0~1: 높은 G일수록, 그리고 받음각이 클 때
+  vapor: function (fs) {
+    const P = CONFIG.flight;
+    if (fs.crashed || fs.speed < 90) return 0;
+    return Core.clamp(Math.max((fs.gShow - P.vaporG) / 3, (fs.aoa * 57.3 - 12) / 8), 0, 1);
+  }
+};
+/* ==========================================================================
  * 메인: 부팅, 메인 루프(물리는 고정 간격, 그리기는 60fps 상한)
  * ========================================================================== */
 const Main = {
@@ -882,23 +1251,54 @@ const Main = {
     requestAnimationFrame(Main.frame);
   },
 
-  // 내 전투기를 바다 위 180m, 해 쪽에서 25° 돌린 방향으로 띄우고 카메라를 뒤쪽 위에 둔다
+  // 내 전투기: 바다 위 600m를 230m/s로, 해 쪽에서 25° 돌린 방향으로 날며 시작한다
   spawnPlayer: function () {
-    const jet = Jet.create();
+    const jet = Jet.create(), fs = Flight.create();
     const heading = (CONFIG.env.presets[World.envKey].sun[0] + 25) * Core.DEG;
-    jet.root.position.set(0, 180, 0);
-    jet.root.rotation.y = -heading;                                  // 기수(-Z)가 방위각 heading을 보게
+    Flight.place(fs, 0, 600, 0, heading, 230);
     World.scene.add(jet.root);
-    Main.player = jet;
-    const back = new THREE.Vector3(0, 4.5, 24).applyEuler(jet.root.rotation);
-    World.camera.position.copy(jet.root.position).add(back);
-    World.camera.lookAt(jet.root.position.x, jet.root.position.y + 1.5, jet.root.position.z);
+    Main.player = {
+      jet: jet, fs: fs, inp: Flight.input(),
+      vapor: [new Fx.Trail({ life: 0.3 }), new Fx.Trail({ life: 0.3 })]   // 날개 끝 베이퍼 (오른쪽, 왼쪽). 금방 흩어진다
+    };
+    Main.syncPlayer();
+  },
+
+  // 외부 파일론에 달린 미사일 수 (항력에 들어간다)
+  countStores: function (jet) {
+    let n = 0;
+    for (let i = 0; i < jet.slots.length; i++) if (jet.slots[i].kind === 'ext' && jet.slots[i].loaded) n++;
+    return n;
+  },
+
+  // 물리 상태를 모델·화염·베이퍼·카메라에 옮긴다 (그리기 직전, 프레임마다)
+  _tip: new THREE.Vector3(),
+  syncPlayer: function () {
+    const p = Main.player, fs = p.fs, jet = p.jet;
+    Flight.apply(fs, jet.root);
+    jet.root.updateMatrixWorld();
+    Jet.setEngine(jet, fs.ab ? 1 : fs.throttle, fs.abK, Main.simTime);
+    const v = Flight.vapor(fs);
+    for (let i = 0; i < 2; i++) {
+      const w = Jet.WINGTIPS[i];
+      p.vapor[i].push(jet.root.localToWorld(Main._tip.set(w[0], w[1], w[2])), v, Main.simTime);
+    }
+    // 기본 추격 카메라: 기체 뒤 24m, 위 4.5m (5번 '조작·카메라'에서 부드럽게 따라가는 카메라와 시점 전환으로 바꾼다)
+    const cam = World.camera, back = Main._tip.set(0, 4.5, 24).applyQuaternion(fs.q);
+    cam.position.copy(fs.pos).add(back);
+    cam.up.set(0, 1, 0).applyQuaternion(fs.q);
+    cam.lookAt(Main._tip.set(0, 1.5, 0).applyQuaternion(fs.q).add(fs.pos));
   },
 
   // 고정 간격 한 번의 게임 계산. 비행·무기·AI 같은 시스템이 생기면 여기서 차례로 부른다
   update: function (dt) {
     Main.simTime += dt;
-    if (Main.player) Jet.update(Main.player, dt);
+    const p = Main.player;
+    if (p) {
+      p.fs.stores = Main.countStores(p.jet);
+      Flight.step(p.fs, p.inp, dt);
+      Jet.update(p.jet, dt);
+    }
   },
 
   // 테스트용: 화면과 상관없이 n번 계산을 진행한다
@@ -918,6 +1318,8 @@ const Main = {
     while (Main.acc >= S.step && n < S.maxSteps) { Main.update(S.step); Main.acc -= S.step; n++; }
     if (n === S.maxSteps) Main.acc = 0;                               // 너무 밀리면 남은 시간은 버린다
 
+    if (Main.player) Main.syncPlayer();
+    Fx.update(Main.simTime, World.camera.position);
     World.update(Main.simTime);
     World.render();
     Main.frames++;

@@ -21,23 +21,54 @@ const Main = {
     requestAnimationFrame(Main.frame);
   },
 
-  // 내 전투기를 바다 위 180m, 해 쪽에서 25° 돌린 방향으로 띄우고 카메라를 뒤쪽 위에 둔다
+  // 내 전투기: 바다 위 600m를 230m/s로, 해 쪽에서 25° 돌린 방향으로 날며 시작한다
   spawnPlayer: function () {
-    const jet = Jet.create();
+    const jet = Jet.create(), fs = Flight.create();
     const heading = (CONFIG.env.presets[World.envKey].sun[0] + 25) * Core.DEG;
-    jet.root.position.set(0, 180, 0);
-    jet.root.rotation.y = -heading;                                  // 기수(-Z)가 방위각 heading을 보게
+    Flight.place(fs, 0, 600, 0, heading, 230);
     World.scene.add(jet.root);
-    Main.player = jet;
-    const back = new THREE.Vector3(0, 4.5, 24).applyEuler(jet.root.rotation);
-    World.camera.position.copy(jet.root.position).add(back);
-    World.camera.lookAt(jet.root.position.x, jet.root.position.y + 1.5, jet.root.position.z);
+    Main.player = {
+      jet: jet, fs: fs, inp: Flight.input(),
+      vapor: [new Fx.Trail({ life: 0.3 }), new Fx.Trail({ life: 0.3 })]   // 날개 끝 베이퍼 (오른쪽, 왼쪽). 금방 흩어진다
+    };
+    Main.syncPlayer();
+  },
+
+  // 외부 파일론에 달린 미사일 수 (항력에 들어간다)
+  countStores: function (jet) {
+    let n = 0;
+    for (let i = 0; i < jet.slots.length; i++) if (jet.slots[i].kind === 'ext' && jet.slots[i].loaded) n++;
+    return n;
+  },
+
+  // 물리 상태를 모델·화염·베이퍼·카메라에 옮긴다 (그리기 직전, 프레임마다)
+  _tip: new THREE.Vector3(),
+  syncPlayer: function () {
+    const p = Main.player, fs = p.fs, jet = p.jet;
+    Flight.apply(fs, jet.root);
+    jet.root.updateMatrixWorld();
+    Jet.setEngine(jet, fs.ab ? 1 : fs.throttle, fs.abK, Main.simTime);
+    const v = Flight.vapor(fs);
+    for (let i = 0; i < 2; i++) {
+      const w = Jet.WINGTIPS[i];
+      p.vapor[i].push(jet.root.localToWorld(Main._tip.set(w[0], w[1], w[2])), v, Main.simTime);
+    }
+    // 기본 추격 카메라: 기체 뒤 24m, 위 4.5m (5번 '조작·카메라'에서 부드럽게 따라가는 카메라와 시점 전환으로 바꾼다)
+    const cam = World.camera, back = Main._tip.set(0, 4.5, 24).applyQuaternion(fs.q);
+    cam.position.copy(fs.pos).add(back);
+    cam.up.set(0, 1, 0).applyQuaternion(fs.q);
+    cam.lookAt(Main._tip.set(0, 1.5, 0).applyQuaternion(fs.q).add(fs.pos));
   },
 
   // 고정 간격 한 번의 게임 계산. 비행·무기·AI 같은 시스템이 생기면 여기서 차례로 부른다
   update: function (dt) {
     Main.simTime += dt;
-    if (Main.player) Jet.update(Main.player, dt);
+    const p = Main.player;
+    if (p) {
+      p.fs.stores = Main.countStores(p.jet);
+      Flight.step(p.fs, p.inp, dt);
+      Jet.update(p.jet, dt);
+    }
   },
 
   // 테스트용: 화면과 상관없이 n번 계산을 진행한다
@@ -57,6 +88,8 @@ const Main = {
     while (Main.acc >= S.step && n < S.maxSteps) { Main.update(S.step); Main.acc -= S.step; n++; }
     if (n === S.maxSteps) Main.acc = 0;                               // 너무 밀리면 남은 시간은 버린다
 
+    if (Main.player) Main.syncPlayer();
+    Fx.update(Main.simTime, World.camera.position);
     World.update(Main.simTime);
     World.render();
     Main.frames++;
