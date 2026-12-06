@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>전투기 비행 전투</title>
+<style>
+:root{
+  --ink:#050b12;
+  --hud:#9dffb0;
+  --warn:#ff4a3a;
+  --text:#e9f1f6;
+  --font-ui:"Pretendard Variable",Pretendard,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;
+  --font-num:Bahnschrift,"DIN Alternate","Roboto Condensed","Arial Narrow",var(--font-ui);
+  color-scheme:dark;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--text);font-family:var(--font-ui);word-break:keep-all;
+  -webkit-user-select:none;user-select:none;-webkit-font-smoothing:antialiased}
+#game{position:fixed;inset:0;width:100%;height:100%;display:block;outline:none}
+#hud{position:fixed;inset:0;pointer-events:none}
+.off{display:none !important}
+
+/* ---------- 오류 화면 ---------- */
+.overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(5,11,18,.82)}
+.panel{max-width:520px;padding:28px 32px;border-left:3px solid var(--warn);background:rgba(5,11,18,.9)}
+.panel h2{font-size:22px;margin-bottom:10px}
+.panel p{font-size:15px;line-height:1.6;color:rgba(233,241,246,.8)}
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0"></canvas>
+<div id="hud"></div>
+
+<div id="fatal" class="overlay off">
+  <div class="panel">
+    <h2>실행할 수 없습니다</h2>
+    <p id="fatal-msg"></p>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+'use strict';

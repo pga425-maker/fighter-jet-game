@@ -1,0 +1,14 @@
+{
+  "name": "fighter-jet-game",
+  "private": true,
+  "description": "개발 도구(린트)만 쓴다. 게임 자체는 ./build.sh로 만든 index.html 하나다.",
+  "scripts": {
+    "build": "./build.sh",
+    "lint": "sh tools/lint.sh",
+    "test": "sh tools/mktest.sh && node tools/smoke.mjs"
+  },
+  "devDependencies": {
+    "eslint": "^9.0.0",
+    "globals": "^15.0.0"
+  }
+}

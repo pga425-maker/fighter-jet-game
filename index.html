@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>전투기 비행 전투</title>
+<style>
+:root{
+  --ink:#050b12;
+  --hud:#9dffb0;
+  --warn:#ff4a3a;
+  --text:#e9f1f6;
+  --font-ui:"Pretendard Variable",Pretendard,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;
+  --font-num:Bahnschrift,"DIN Alternate","Roboto Condensed","Arial Narrow",var(--font-ui);
+  color-scheme:dark;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--text);font-family:var(--font-ui);word-break:keep-all;
+  -webkit-user-select:none;user-select:none;-webkit-font-smoothing:antialiased}
+#game{position:fixed;inset:0;width:100%;height:100%;display:block;outline:none}
+#hud{position:fixed;inset:0;pointer-events:none}
+.off{display:none !important}
+
+/* ---------- 오류 화면 ---------- */
+.overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(5,11,18,.82)}
+.panel{max-width:520px;padding:28px 32px;border-left:3px solid var(--warn);background:rgba(5,11,18,.9)}
+.panel h2{font-size:22px;margin-bottom:10px}
+.panel p{font-size:15px;line-height:1.6;color:rgba(233,241,246,.8)}
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0"></canvas>
+<div id="hud"></div>
+
+<div id="fatal" class="overlay off">
+  <div class="panel">
+    <h2>실행할 수 없습니다</h2>
+    <p id="fatal-msg"></p>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+'use strict';
+/* ==========================================================================
+ * 공용: CONFIG(게임의 모든 수치)와 작은 도구 함수(Core)
+ * 수치를 바꿀 때는 여기만 고친다. 각 파일은 CONFIG.xxx로 읽는다.
+ * ========================================================================== */
+const CONFIG = {
+  sim: {
+    step: 1 / 120,        // 물리는 1/120초씩 고정 간격으로 계산한다 (프레임이 흔들려도 비행이 똑같이 움직이게)
+    maxSteps: 12,         // 한 프레임에 따라잡는 최대 계산 횟수 (렉이 길면 그만큼 시간을 버린다)
+    maxFrameDt: 0.25      // 탭을 잠깐 떠났다 와도 0.25초 넘게 한 번에 진행하지 않는다
+  },
+  render: {
+    fpsCap: 60,           // 60fps 상한 (144Hz 모니터에서도 60번만 그린다)
+    maxPixelRatio: 1.5,   // 해상도 상한
+    fov: 62,              // 기본 시야각 (도)
+    near: 0.5,
+    far: 60000            // 60km까지 그린다
+  }
+};
+
+const Core = {
+  $: function (id) { return document.getElementById(id); },
+  clamp: function (v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; },
+  lerp: function (a, b, t) { return a + (b - a) * t; },
+  // 프레임 수와 상관없이 같은 속도로 목표값에 다가간다 (rate가 클수록 빠름)
+  damp: function (a, b, rate, dt) { return a + (b - a) * (1 - Math.exp(-rate * dt)); },
+  rnd: Math.random,
+  DEG: Math.PI / 180,
+
+  // 게임을 더 진행할 수 없을 때 보여 주는 화면
+  fatal: function (msg) {
+    Core.$('fatal-msg').textContent = msg;
+    Core.$('fatal').classList.remove('off');
+  }
+};
+/* ==========================================================================
+ * 세계: 렌더러, 장면(scene), 카메라, 화면 크기 맞추기
+ * ========================================================================== */
+const World = {
+  renderer: null,
+  scene: null,
+  camera: null,
+  pixelRatio: 1,
+
+  init: function () {
+    const R = CONFIG.render;
+    const renderer = new THREE.WebGLRenderer({ canvas: Core.$('game'), antialias: true, powerPreference: 'high-performance' });
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    World.pixelRatio = Math.min(window.devicePixelRatio || 1, R.maxPixelRatio);
+    renderer.setPixelRatio(World.pixelRatio);
+    World.renderer = renderer;
+
+    World.scene = new THREE.Scene();
+    World.scene.background = new THREE.Color(0x8fb4d6);
+    World.camera = new THREE.PerspectiveCamera(R.fov, 1, R.near, R.far);
+
+    World.resize();
+    window.addEventListener('resize', World.resize);
+  },
+
+  resize: function () {
+    const w = window.innerWidth, h = window.innerHeight;
+    World.renderer.setSize(w, h, false);
+    World.camera.aspect = w / h;
+    World.camera.updateProjectionMatrix();
+  },
+
+  render: function () {
+    World.renderer.render(World.scene, World.camera);
+  }
+};
+/* ==========================================================================
+ * 메인: 부팅, 메인 루프(물리는 고정 간격, 그리기는 60fps 상한)
+ * ========================================================================== */
+const Main = {
+  simTime: 0,        // 게임 안에서 흐른 시간 (초)
+  acc: 0,            // 아직 계산하지 않고 남은 시간
+  lastT: 0,          // 지난 프레임 시각 (ms)
+  timeScale: 1,      // 1보다 작으면 슬로모션
+  frames: 0,         // 그린 프레임 수 (테스트용)
+
+  boot: function () {
+    try { World.init(); }
+    catch (err) {
+      console.error(err);
+      Core.fatal('이 브라우저에서 WebGL을 시작할 수 없습니다. 하드웨어 가속이 켜져 있는지 확인해 주세요.');
+      return;
+    }
+    requestAnimationFrame(Main.frame);
+  },
+
+  // 고정 간격 한 번의 게임 계산. 비행·무기·AI 같은 시스템이 생기면 여기서 차례로 부른다
+  update: function (dt) {
+    Main.simTime += dt;
+  },
+
+  // 테스트용: 화면과 상관없이 n번 계산을 진행한다
+  advance: function (n, dt) {
+    for (let i = 0; i < n; i++) Main.update(dt || CONFIG.sim.step);
+  },
+
+  frame: function (t) {
+    requestAnimationFrame(Main.frame);
+    const S = CONFIG.sim, minGap = 1000 / CONFIG.render.fpsCap;
+    if (Main.lastT && t - Main.lastT < minGap - 2) return;          // 60fps 상한: 너무 빨리 온 프레임은 건너뛴다
+    const dt = Main.lastT ? Math.min((t - Main.lastT) / 1000, S.maxFrameDt) : 0;
+    Main.lastT = t;
+
+    Main.acc += dt * Main.timeScale;
+    let n = 0;
+    while (Main.acc >= S.step && n < S.maxSteps) { Main.update(S.step); Main.acc -= S.step; n++; }
+    if (n === S.maxSteps) Main.acc = 0;                               // 너무 밀리면 남은 시간은 버린다
+
+    World.render();
+    Main.frames++;
+  }
+};
+
+Main.boot();
+})();
+</script>
+</body>
+</html>
