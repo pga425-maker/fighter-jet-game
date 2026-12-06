@@ -24,6 +24,7 @@ const Main = {
       Core.fatal('이 브라우저에서 WebGL을 시작할 수 없습니다. 하드웨어 가속이 켜져 있는지 확인해 주세요.');
       return;
     }
+    Clouds.init();
     Fx.init();
     Main.spawnPlayer();
     Input.init();
@@ -48,6 +49,7 @@ const Main = {
   applyLow: function (low) {
     Main.low = !!low;
     World.setLow(Main.low);
+    Clouds.setLow(Main.low);
     Hud.resize();
     Fx.k = Main.low ? CONFIG.render.low.particles : 1;
     Main.gfxLabel();
@@ -181,6 +183,7 @@ const Main = {
     if (Main.player) { Main.syncPlayer(); Cam.update(dt, Main.player); Hud.update(dt, Main.player); }
     Fx.update(Main.simTime, World.camera.position);
     World.update(Main.simTime);
+    Clouds.update(Main.simTime);
     const t2 = performance.now();
     World.render();
     const t3 = performance.now();
