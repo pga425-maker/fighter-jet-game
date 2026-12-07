@@ -20,7 +20,8 @@ Three.js r128로 만드는 3D 현대 전투기 비행 전투 브라우저 게임
   - 파일 밖 전역은 `CONFIG`처럼 꼭 필요한 공용 이름만 둔다. 같은 이름의 `const`가 두 번 나오면 게임 전체가 안 켜지고, `let`이 겹치면 오류 없이 값이 덮어써진다.
   - boatgame 카드 코드를 가져올 때도 `un()`, `upgApply()` 같은 전역 함수를 `Upg.count(id)`, `Upg.apply()`처럼 `Upg` 안으로 옮긴다.
 - 배포본은 cdnjs의 Three.js r128을 쓴다. 테스트는 `vendor/three.min.js`(r128)를 대신 넣어 인터넷 없이 돈다.
-- 3D 모델과 소리는 파일 없이 코드로 만든다 (도형을 쌓는 모델, Web Audio 합성음). 나중에 GLTF·WAV로 바꿀 수 있게 모델·소리를 만드는 함수는 한곳에 모아 둔다.
+- 3D 모델은 파일 없이 코드로 만든다 (도형을 쌓는 모델). 나중에 GLTF로 바꿀 수 있게 모델을 만드는 함수는 한곳에 모아 둔다.
+- 소리는 미리 만든 파일(`assets/audio`의 효과음 WAV·무전 MP3)을 쓴다. 자세한 것은 아래 '오디오 작업 기록'. 파일 없이 짧은 신호음만 필요할 때는 Web Audio로 만든다.
 - 저사양 대응: 60fps 상한, 해상도 상한, 저사양 모드. 크롬북에서도 60fps가 목표다.
   - 그래픽 설정은 일시정지 메뉴에서 자동 → 높음 → 낮음 순으로 바꾼다. '자동'은 켜고 7초 뒤부터 3초 평균이 45fps보다 낮으면 저사양으로 바꾸고 알림을 띄운다 (다시 높이지는 않는다).
   - 저사양: 그리는 해상도 배율 0.8(화면 크기는 그대로), HUD 배율 1, 바다 격자 약 3분의 1, 잔물결 11 → 6, 폭발 파티클 절반, 구름 무리 130 → 70·결 무늬 끔. 수치는 `CONFIG.render.low`, `CONFIG.clouds.lowCount`.
@@ -43,8 +44,8 @@ Three.js r128로 만드는 3D 현대 전투기 비행 전투 브라우저 게임
 | 55_ai.js | 적 편대 AI, 적 에이스의 미사일 회피(코브라·스플릿-S·플레어) | 3 |
 | 57_boss.js | 거대 보스, 포탑, 탄막, 코어 노출 페이즈 | 3 |
 | 60_carrier.js | 항공모함 모델, 캐터펄트 이함, 어레스팅 와이어 착함, 착함 유도등 | 4 |
-| 65_audio.js | 효과음·엔진음 합성 | 1~4 |
-| 66_radio.js | 무전 필터, 브레비티 코드 대사, 자막 | 4 |
+| 65_audio.js | 효과음·엔진음 (assets/audio/sfx 파일 재생, 끊김 없는 루프, 필요한 신호음은 Web Audio로) | 2~4 |
+| 66_radio.js | 무전 재생 (assets/audio/radio, radio-manifest.json), 영어 자막 밑에 한글 자막 | 2~4 |
 | 68_radar.js | 레이더 반사 면적(RCS)과 탐지 거리 계산 (방향·외부 무장·무장창 열림). 적 AI도 같이 쓴다 | 1~3 |
 | 70_hud.js | 전술 HUD (피치 래더, 비행 경로 표시, 컴퍼스, 속도·고도 테이프, 스로틀·애프터버너·과열, 무장창 그림, 레이더 화면, 경고, 블랙아웃·레드아웃) | 1~ |
 | 75_hangar.js | 격납고 턴테이블, 스킨 6종 | 5 |
@@ -125,7 +126,7 @@ Three.js r128로 만드는 3D 현대 전투기 비행 전투 브라우저 게임
 - [ ] **Phase 6**: boatgame 방식 강화 카드 넣기, 소리·밸런스 다듬기, 최적화
 
 ## 미리 알아 둘 기술 사항
-- Web Speech API(TTS) 음성은 Web Audio로 끌어올 수 없어서 무전 필터를 직접 걸 수 없다. TTS는 그대로 틀고 그 위에 합성한 잡음·PTT 비프·치직 소리를 겹친다. 나중에 녹음 WAV로 바꾸면 필터가 그대로 걸리게 만든다.
+- 무전 음성은 브라우저 TTS(Web Speech API)를 쓰지 않는다. Chatterbox로 미리 만든 MP3(`assets/audio/radio`)를 재생한다 (아래 '오디오 작업 기록').
 - 외부 무장을 많이 달수록 항력이 조금 늘고 적 레이더에 더 멀리서 잡힌다 (스텔스 모드 vs 비스트 모드).
 - 레이더 탐지: 스텔스기 RCS는 공식 공개값이 없어 추정치를 쓴다. 우리 전투기 0.0001㎡, B-2 0.01㎡.
   탐지 거리는 RCS의 4제곱근에 비례한다 (레이더 방정식). 방향(정면이 가장 작음), 외부 무장 수, 무장창·폭탄창 열림에 따라 매 순간 다시 계산한다.
@@ -158,3 +159,55 @@ node tools/perf.mjs           # 높음·저사양 구간별 프레임 시간, �
 - `window.__dbg`에는 `src/*.js`에서 맨 앞에 `const 대문자이름 =`으로 선언한 네임스페이스가 자동으로 다 들어간다. `__dbg.Main.advance(n, dt)`로 화면과 상관없이 계산을 진행할 수 있다.
 - 테스트는 `vendor/three.min.js`(r128)를 CDN 대신 끼워 넣어 인터넷 없이 돈다. Playwright는 저장소 `node_modules` → 시스템 설치 경로 순으로 찾고, `PW_MODULES`·`CHROME_PATH` 환경 변수로 바꿀 수 있다.
 - 고친 뒤에는 꼭 빌드 → 린트 → 테스트 → 스크린샷으로 확인하고, 사용자에게 결과를 보여 준다.
+
+# 오디오 작업 기록 (2026-12-07~08)
+
+> 확인 상태 (2026-12-07, 클라우드 세션에서 확인): 아래 소리 파일(`assets/audio`)과 `progress.md`는 **아직 이 저장소(git)에 없다.** 강민의 Windows PC 작업 폴더에만 있다.
+> 클라우드 세션은 PC 폴더에 연결돼 있지 않아 PC 쪽 파일·경로(`C:\Users\Pga42\...`)가 실제로 있는지는 확인하지 못했다. PC에서 git에 올리면(커밋·push) 그때 다시 확인한다.
+> 클라우드 세션은 Windows 경로·PC에 설치된 프로그램·스킬을 쓸 수 없다. 소리를 새로 만들거나 고치는 작업은 PC 세션에서 한다.
+
+## 작업 환경
+- Windows PC, 작업 폴더는 C:\Users\Pga42\claude-work
+- 설치된 프로그램: git, ffmpeg 9.1, Python 3.12, Node
+- 스킬은 전역(-g)으로 설치했고 위치는 C:\Users\Pga42\.claude\skills (실제 파일은 ~/.agents/skills)
+- 스킬 업데이트: npx skills update -g
+
+## 설치한 스킬과 쓰는 법
+- find-skills: 새 스킬을 찾고 설치할 때 사용. npx skills find <검색어>, npx skills add <저장소> --skill <이름> -g. 설치 전에 SKILL.md와 스크립트를 확인하고 강민에게 물어볼 것
+- lumina-sfx: 효과음을 만들 때 기본으로 쓰는 스킬. 레시피 검색은 scripts/search.mjs --isolated --intent "<설명>", 파일 만들기는 scripts/remix.mjs <레시피ID> --id <파일이름> --style arcade --format wav --dest <저장폴더>. 이 게임의 효과음은 전부 arcade 스타일로 맞춤
+- game-audio, add-audio: 브라우저 Web Audio API로 게임 코드 안에서 소리를 만들거나 게임에 소리를 붙일 때 사용. 파일 없이 신호음을 만들 때 유용
+- earshot: 소리 만들기(make, build, recipe)만 됨. 소리를 듣고 평가하는 기능(describe, compare, critique)은 earshot[listen]이 없어서 안 됨. earshot 명령은 PATH에 등록돼 있음
+- openverse-sfx: Openverse에서 CC 라이선스 실제 녹음을 찾을 때 사용. 라이선스를 꼭 CREDITS.txt에 기록할 것
+- 무전 음성(TTS): Chatterbox를 사용. 가상환경은 C:\Users\Pga42\claude-work\tools\chatterbox-venv. 워터마크는 끄지 말 것. Kokoro도 설치돼 있지만 최종 무전에는 쓰지 않음
+- 유료 API(ElevenLabs 등)는 쓰지 않음
+
+## 게임에 쓰는 소리 파일 (게임 폴더 안. 위 확인 상태 참고)
+- 효과음: assets\audio\sfx (WAV 13개 + CREDITS.txt)
+  - 기관총, 미사일 발사, 폭발, 피격
+  - 엔진, 부스트 등 반복 재생용 루프 6개 (끊김 없이 이어지게 만들어 둠)
+  - 락온 중, 락온 완료, 적에게 락온당함, 미사일 접근 경고음 4개
+  - 무장창 문 열림, 추락·지면 충돌
+  - 음량: 엔진은 무전보다 작게, 추락은 다른 효과음보다 조금 크게
+- 무전: assets\audio\radio (MP3 41개 + radio-manifest.json)
+  - 화자: 플레이어, 윙맨, AWACS, B-2
+  - 파일 이름 앞부분으로 상황 구분: start-, attack-, miss-, kill-, threat-, hit-, crash-, b2-, end-
+  - radio-manifest.json 항목: id, speaker, situation, text_en, subtitle_ko, file, duration_s
+  - 게임에서 무전을 재생할 때 영어 자막(text_en) 밑에 한글 자막(subtitle_ko)을 띄울 것
+  - 영어 대사에는 욕이 들어가 있고 한글 자막은 살짝 순화돼 있음. 욕설 끄기 옵션은 넣지 않음
+  - 무전은 효과음보다 조금 작게 맞춰져 있음
+- 배포(GitHub Pages)할 때 `index.html`과 함께 `assets/audio` 폴더도 올라가야 소리가 난다.
+
+## 원본과 다시 만드는 방법 (게임 폴더 밖)
+- 무전 원본 WAV, 설정, 스크립트: C:\Users\Pga42\claude-work\radio
+  - 설정: settings.json (Chatterbox take1, 시드 1로 고정)
+  - 사용법: scripts\README.md
+  - 대사 추가나 수정: claude-work\radio-lines.md에 한 줄 넣고 scripts\build_radio.py --only <ID> 실행. 같은 목소리로 만들어짐
+  - 만든 다음 게임 폴더의 assets\audio\radio와 radio-manifest.json에도 반영할 것
+- 효과음 작업 파일: C:\Users\Pga42\claude-work\sfx-work
+- 효과음별 재료, 설정, 다시 만드는 명령: 게임 폴더의 progress.md (PC 폴더 이름은 fighter-jet, 이 저장소 이름은 fighter-jet-game)
+
+## 작업 규칙 (오디오)
+- 새 프로그램이나 패키지를 설치해야 하면 먼저 강민에게 물어볼 것
+- claude-work 폴더 밖의 파일은 수정하거나 지우지 말 것
+- 이미 있는 소리 파일을 덮어쓸 때는 원본을 backup 폴더에 남길 것
+- 긴 파이썬 코드는 명령줄에 직접 넣지 말고 .py 파일로 저장해서 실행할 것
